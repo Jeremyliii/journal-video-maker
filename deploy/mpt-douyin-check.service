@@ -1,0 +1,10 @@
+[Unit]
+Description=MoneyPrinterTurbo: look up the last Douyin posts (review, limits, notices), ntfy only on a problem
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=youruser
+WorkingDirectory=/home/youruser/apps/journal-video
+ExecStart=/home/youruser/apps/journal-video/.venv/bin/python -X utf8 -m app.services.douyin --check
+TimeoutStartSec=15min

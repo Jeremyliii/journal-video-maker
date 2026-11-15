@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: sans-serif; color: #202124; }
+    .hint { margin: 0 0 10px; font-size: 14px; color: #5f6368; }
+    .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    .item { position: relative; border: 2px solid transparent; border-radius: 10px;
+      overflow: hidden; background: #f3f4f6; cursor: pointer; aspect-ratio: 9 / 13; }
+    .item.selected { border-color: #07c160; }
+    .item img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .badge { position: absolute; top: 7px; right: 7px; width: 28px; height: 28px;
+      border-radius: 50%; display: grid; place-items: center; color: white; font-weight: 700;
+      background: rgba(0,0,0,.42); border: 2px solid white; }
+    .selected .badge { background: #07c160; }
+    .name { position: absolute; left: 0; right: 0; bottom: 0; padding: 18px 7px 6px;
+      color: white; font-size: 11px; overflow: hidden; text-overflow: ellipsis;
+      white-space: nowrap; background: linear-gradient(transparent, rgba(0,0,0,.7)); }
+    @media (max-width: 520px) { .grid { gap: 7px; } .badge { width: 25px; height: 25px; } }
+  </style>
+</head>
+<body>
+  <p class="hint">按镜头顺序点击图片；绿色数字就是最终上传顺序。再次点击可取消。</p>
+  <div id="grid" class="grid"></div>
+  <script>
+    let images = [];
+    let selected = [];
+    let initialized = false;
+
+    function post(type, payload = {}) {
+      window.parent.postMessage({ isStreamlitMessage: true, type, ...payload }, "*");
+    }
+    function setHeight() {
+      post("streamlit:setFrameHeight", { height: document.documentElement.scrollHeight });
+    }
+    function setValue() {
+      post("streamlit:setComponentValue", { value: selected, dataType: "json" });
+    }
+    function draw() {
+      const grid = document.getElementById("grid");
+      grid.innerHTML = "";
+      images.forEach((image, index) => {
+        const order = selected.indexOf(index);
+        const item = document.createElement("div");
+        item.className = `item${order >= 0 ? " selected" : ""}`;
+        item.innerHTML = `<img alt="" src="${image.data_url}">`
+          + `<span class="badge">${order >= 0 ? order + 1 : ""}</span>`
+          + `<span class="name"></span>`;
+        item.querySelector(".name").textContent = image.name;
+        item.addEventListener("click", () => {
+          const existing = selected.indexOf(index);
+          if (existing >= 0) selected.splice(existing, 1);
+          else selected.push(index);
+          draw();
+          setValue();
+        });
+        grid.appendChild(item);
+      });
+      requestAnimationFrame(setHeight);
+    }
+    window.addEventListener("message", event => {
+      if (event.data?.type !== "streamlit:render") return;
+      images = event.data.args?.images || [];
+      if (!initialized) {
+        selected = (event.data.args?.initial_order || []).filter(
+          index => Number.isInteger(index) && index >= 0 && index < images.length
+        );
+        initialized = true;
+      } else {
+        selected = selected.filter(index => index < images.length);
+      }
+      draw();
+    });
+    post("streamlit:componentReady", { apiVersion: 1 });
+  </script>
+</body>
+</html>

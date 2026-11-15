@@ -1,0 +1,12 @@
+[Unit]
+Description=Check the Douyin posts about 40 minutes after each posting time, and once more late in the evening
+
+[Timer]
+OnCalendar=*-*-* 08:55:00 Asia/Shanghai
+OnCalendar=*-*-* 13:05:00 Asia/Shanghai
+OnCalendar=*-*-* 20:20:00 Asia/Shanghai
+OnCalendar=*-*-* 23:30:00 Asia/Shanghai
+Persistent=false
+
+[Install]
+WantedBy=timers.target

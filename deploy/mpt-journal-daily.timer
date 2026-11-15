@@ -1,0 +1,9 @@
+[Unit]
+Description=Queue the journal video at 09:00: the topic picked from the 07:00 list, or its first one
+
+[Timer]
+OnCalendar=*-*-* 09:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

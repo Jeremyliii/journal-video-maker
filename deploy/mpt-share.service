@@ -1,0 +1,17 @@
+# Download links for finished videos, reachable only over Tailscale.
+# Edit before installing: User, the paths, and 100.64.0.1 (a placeholder for your tailnet address).
+# Install: sudo cp deploy/mpt-share.service /etc/systemd/system/ && sudo systemctl enable --now mpt-share
+[Unit]
+Description=MoneyPrinterTurbo video download links (tailnet only)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+User=youruser
+ExecStart=/usr/bin/python3 /home/youruser/apps/journal-video/deploy/share_server.py 100.64.0.1 8090 /home/youruser/apps/journal-video/storage/share
+# The tailnet address appears a little after boot; keep retrying until it can bind.
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

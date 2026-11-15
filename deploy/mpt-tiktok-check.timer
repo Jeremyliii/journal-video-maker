@@ -1,0 +1,12 @@
+[Unit]
+Description=Check the TikTok posts about 40 minutes after each posting time, and once in the morning
+
+[Timer]
+OnCalendar=*-*-* 12:50:00 Europe/Amsterdam
+OnCalendar=*-*-* 17:50:00 Europe/Amsterdam
+OnCalendar=*-*-* 01:50:00 Europe/Amsterdam
+OnCalendar=*-*-* 09:40:00 Europe/Amsterdam
+Persistent=false
+
+[Install]
+WantedBy=timers.target

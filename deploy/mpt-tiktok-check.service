@@ -1,0 +1,10 @@
+[Unit]
+Description=MoneyPrinterTurbo: TikTok look up the last posts (review, limits), ntfy only on a problem (app/services/tiktok.py)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=youruser
+WorkingDirectory=/home/youruser/apps/journal-video
+ExecStart=/home/youruser/apps/journal-video/.venv/bin/python -X utf8 -m app.services.tiktok --check
+TimeoutStartSec=45min

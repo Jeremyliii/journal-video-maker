@@ -1,0 +1,16 @@
+# Takes video orders from the ntfy topic and makes animated videos (renderer = "remotion").
+# Install: sudo cp deploy/mpt-motion-listener.service /etc/systemd/system/ && sudo systemctl enable --now mpt-motion-listener
+[Unit]
+Description=MoneyPrinterTurbo animated video orders (ntfy)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=youruser
+WorkingDirectory=/home/youruser/apps/journal-video
+ExecStart=/home/youruser/apps/journal-video/.venv/bin/python auto_video.py listen
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

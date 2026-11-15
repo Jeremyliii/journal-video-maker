@@ -1,0 +1,16 @@
+{
+  "name": "mpt-explainer",
+  "private": true,
+  "description": "Animated explainer template rendered by app/services/motion_video.py",
+  "scripts": {
+    "render": "remotion render src/index.ts Explainer"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.528",
+    "@types/react": "^19.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "remotion": "^4.0.528",
+    "typescript": "^7.0.2"
+  }
+}

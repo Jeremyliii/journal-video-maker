@@ -1,0 +1,10 @@
+[Unit]
+Description=MoneyPrinterTurbo: TikTok post the oldest waiting English journal video (app/services/tiktok.py)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=youruser
+WorkingDirectory=/home/youruser/apps/journal-video
+ExecStart=/home/youruser/apps/journal-video/.venv/bin/python -X utf8 -m app.services.tiktok --post-next
+TimeoutStartSec=45min

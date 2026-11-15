@@ -1,0 +1,11 @@
+[Unit]
+Description=MoneyPrinterTurbo: send this morning's list of journal topics to pick from (ntfy)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=youruser
+WorkingDirectory=/home/youruser/apps/journal-video
+ExecStart=/home/youruser/apps/journal-video/.venv/bin/python -m app.services.journal_video --propose
+TimeoutStartSec=20min

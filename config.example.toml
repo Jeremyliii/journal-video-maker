@@ -1,0 +1,556 @@
+# MoneyPrinterTurbo configuration example.
+# The app copies this file to config.toml on first run. Keep API keys and other
+# credentials in config.toml; do not commit your local config.toml.
+
+# =============================================================================
+# API Service / API 服务
+# =============================================================================
+# Log level: DEBUG, INFO, WARNING, or ERROR.
+log_level = "DEBUG"
+# Use 127.0.0.1 for local-only access. 0.0.0.0 listens on all network interfaces.
+listen_host = "0.0.0.0"
+listen_port = 8080
+
+[app]
+
+# -----------------------------------------------------------------------------
+# General / 通用设置
+# -----------------------------------------------------------------------------
+
+# Hide the basic configuration panel in the WebUI.
+# 是否隐藏 WebUI 基础配置面板。
+hide_config = false
+
+# Timeout in seconds for a single Edge TTS streaming request.
+# 单次 Edge TTS 流式请求超时时间。慢网络可适当调大，设置为 0 表示禁用超时。
+edge_tts_timeout = 30
+
+# Verify TLS certificates for external APIs and material downloads.
+# 默认应保持开启；仅在可信代理或自签名证书环境中临时关闭。
+tls_verify = true
+
+# -----------------------------------------------------------------------------
+# Video Materials / 视频素材
+# -----------------------------------------------------------------------------
+
+# Available values: "pexels", "pixabay", "coverr", "local".
+video_source = "pexels"
+
+# AI storyboard image mode. `manual` displays prompts and waits for uploads;
+# `fake` creates test placeholders; `openai` enables paid automatic generation.
+image_provider = "manual"
+image_model = "gpt-image-2"
+image_size = "1024x1536"
+image_quality = "medium"
+image_style = "写实新闻插画"
+image_api_key = ""
+image_base_url = ""
+image_timeout = 120
+image_retry_count = 3
+image_output_format = "png"
+
+# API key lists support key rotation. Use straight ASCII double quotes and
+# separate multiple keys with commas, for example: ["key-1", "key-2"].
+# Key 必须使用英文半角双引号，多个 Key 使用英文逗号分隔。
+
+# Register at https://www.pexels.com/api/
+pexels_api_keys = []
+
+# Register at https://pixabay.com/api/docs/
+pixabay_api_keys = []
+
+# Register at https://coverr.co/developers?ctx=header_navigation
+coverr_api_keys = []
+
+# Optional TwelveLabs integration for semantic material ranking and video QA.
+# Install the optional dependency with: uv sync --extra twelvelabs
+# Create an API key at https://playground.twelvelabs.io/
+twelvelabs_api_keys = []
+# Reorder search terms using Marengo before downloading materials. This option
+# is ignored when match_materials_to_script is enabled.
+twelvelabs_rerank_terms = false
+# Optional model overrides. Uncomment only when a different model is required.
+# twelvelabs_marengo_model = "marengo3.0"
+# twelvelabs_pegasus_model = "pegasus1.5"
+
+# Match search terms and downloaded materials to the script narrative order.
+# 默认关闭，开启后会减少随机性，使素材顺序更贴近文案结构。
+match_materials_to_script = false
+
+# Optional Sonilo video-matched original background music.
+# Create a key at https://platform.sonilo.com/dashboard. The WebUI can also save
+# this value, or you can set the SONILO_API_KEY environment variable instead.
+sonilo_api_key = ""
+sonilo_base_url = "https://api.sonilo.com"
+# 单次生成流连续无数据时的最长等待秒数；它不是整个请求的总耗时上限。
+sonilo_timeout = 600
+
+# -----------------------------------------------------------------------------
+# LLM Providers / 大模型提供商
+# -----------------------------------------------------------------------------
+
+# Provider definitions, default models, and default Base URLs are maintained in
+# app/models/llm_provider.py. Leave model_name and base_url empty to follow the
+# Registry defaults; only set them when you need an explicit override.
+llm_provider = "moonshot"
+
+# Kimi / Moonshot AI
+# API key: https://platform.kimi.com/console/api-keys
+moonshot_api_key = ""
+moonshot_base_url = ""
+moonshot_model_name = ""
+
+# OpenAI or another OpenAI Chat Completions-compatible provider.
+# API key: https://platform.openai.com/api-keys
+openai_api_key = ""
+openai_base_url = ""
+openai_model_name = ""
+
+# Google Gemini
+# API key: https://aistudio.google.com/app/apikey
+gemini_api_key = ""
+gemini_model_name = ""
+
+# DeepSeek
+# API key: https://platform.deepseek.com/api_keys
+deepseek_api_key = ""
+deepseek_base_url = ""
+deepseek_model_name = ""
+
+# Alibaba Cloud Qwen
+# API key: https://dashscope.console.aliyun.com/apiKey
+qwen_api_key = ""
+qwen_model_name = ""
+
+# Microsoft Azure OpenAI. model_name is the deployment name.
+# Documentation: https://learn.microsoft.com/azure/ai-services/openai/reference
+azure_api_key = ""
+azure_base_url = ""
+azure_model_name = ""
+azure_api_version = "2024-02-15-preview"
+
+# ByteDance VolcEngine Ark
+# Console: https://console.volcengine.com/ark
+volcengine_api_key = ""
+volcengine_base_url = ""
+volcengine_model_name = ""
+
+# xAI Grok
+# API key: https://console.x.ai/
+grok_api_key = ""
+grok_base_url = ""
+grok_model_name = ""
+
+# MiniMax. The API key and Base URL must use the same platform.
+# China: https://platform.minimaxi.com/ | https://api.minimaxi.com/v1
+# International: https://platform.minimax.io/ | https://api.minimax.io/v1
+minimax_api_key = ""
+minimax_base_url = ""
+minimax_model_name = ""
+
+# Xiaomi MiMo
+# Documentation: https://platform.xiaomimimo.com/docs/zh-CN/quick-start/first-api-call
+mimo_api_key = ""
+mimo_base_url = ""
+mimo_model_name = ""
+
+# Cloudflare AI Gateway. The token requires AI Gateway Read/Edit and Workers AI
+# Read permissions. Leave gateway_id empty to use the Registry default.
+# Dashboard: https://dash.cloudflare.com/
+cloudflare_api_key = ""
+cloudflare_account_id = ""
+cloudflare_gateway_id = ""
+cloudflare_model_name = ""
+
+# Alibaba ModelScope. Bind an Alibaba Cloud account before using API inference.
+# Documentation: https://modelscope.cn/docs/model-service/API-Inference/intro
+modelscope_api_key = ""
+modelscope_base_url = ""
+modelscope_model_name = ""
+
+# AIHubMix, an OpenAI-compatible multi-model gateway.
+# API key: https://aihubmix.com/
+aihubmix_api_key = ""
+aihubmix_base_url = ""
+aihubmix_model_name = ""
+
+# AIML API, an OpenAI-compatible multi-model API.
+# API key: https://aimlapi.com/app/keys
+aimlapi_api_key = ""
+aimlapi_base_url = ""
+aimlapi_model_name = ""
+
+# EvoLink, an OpenAI-compatible multi-model gateway.
+# API key: https://evolink.ai/dashboard/keys
+evolink_api_key = ""
+evolink_base_url = ""
+evolink_model_name = ""
+
+# Ollama. Leave base_url empty to use the environment-aware local default.
+# Set model_name to a model installed by `ollama pull` or shown by `ollama list`.
+ollama_base_url = ""
+ollama_model_name = ""
+
+# OneAPI. Use the token, Base URL, and model ID from your OneAPI deployment.
+# Project: https://github.com/songquanpeng/one-api
+oneapi_api_key = ""
+oneapi_base_url = ""
+oneapi_model_name = ""
+
+# LiteLLM uses provider credentials from environment variables, such as
+# OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, or AWS_ACCESS_KEY_ID.
+# Model formats: openai/gpt-4o, anthropic/claude-sonnet-4, ollama/llama3.
+# Providers: https://docs.litellm.ai/docs/providers
+litellm_model_name = ""
+
+# Groq
+# API key: https://console.groq.com/keys
+groq_api_key = ""
+groq_base_url = ""
+groq_model_name = ""
+
+# Pollinations AI: https://enter.pollinations.ai/
+pollinations_api_key = ""
+pollinations_base_url = ""
+pollinations_model_name = ""
+
+# -----------------------------------------------------------------------------
+# Speech, Subtitles, and Video / 语音、字幕与视频
+# -----------------------------------------------------------------------------
+
+# Xiaomi MiMo TTS shares mimo_api_key and mimo_base_url with the MiMo LLM.
+mimo_tts_model_name = "mimo-v2.5-tts"
+mimo_tts_style_prompt = "请用自然、清晰、适合短视频旁白的语气朗读。"
+
+# Subtitle provider: "edge" or "whisper". Whisper is loaded only when selected
+# explicitly; Edge failures do not trigger an automatic Whisper model download.
+# Leave empty to skip generation.
+subtitle_provider = "edge"
+
+# FFmpeg is normally downloaded and detected automatically. If detection fails,
+# download it from https://www.gyan.dev/ffmpeg/builds/ and set the executable.
+# Windows example: ffmpeg_path = "C:\\path\\to\\ffmpeg.exe"
+# ffmpeg_path = ""
+
+# Leave unset to follow the app default (libx264). Hardware encoders are optional;
+# unsupported encoders automatically fall back to libx264.
+# Available values: "libx264", "h264_nvenc", "h264_amf", "h264_qsv",
+# "h264_mf", "h264_videotoolbox".
+# video_codec = "libx264"
+
+# -----------------------------------------------------------------------------
+# Storage and Task Runtime / 存储与任务运行
+# -----------------------------------------------------------------------------
+
+# Public base URL used to build generated video download links. Leave empty to
+# use the current API service address, or set an external reverse-proxy URL.
+endpoint = ""
+
+# Material storage: "" uses ./storage/cache_videos, "task" stores materials in
+# each task directory, and an absolute path stores materials in that directory.
+# Example: material_directory = "/path/to/videos"
+material_directory = ""
+
+# Optional Redis-backed task state. Keep Redis private to this application;
+# untrusted writers must not be able to modify serialized task records.
+enable_redis = false
+redis_host = "localhost"
+redis_port = 6379
+redis_db = 0
+redis_password = ""
+
+# Maximum number of concurrent and queued API video-generation tasks.
+max_concurrent_tasks = 5
+max_queued_tasks = 100
+
+# -----------------------------------------------------------------------------
+# Cross-platform Publishing / 跨平台发布
+# -----------------------------------------------------------------------------
+
+# Upload-Post can publish generated videos to TikTok, Instagram, and YouTube.
+# Create an account and API key at https://upload-post.com/
+# API documentation: https://docs.upload-post.com/
+upload_post_enabled = false
+upload_post_api_key = ""
+upload_post_username = ""
+# Available values: "tiktok", "instagram", "youtube".
+upload_post_platforms = ["tiktok", "instagram"]
+# Automatically publish successful video outputs after generation.
+upload_post_auto_upload = false
+# YouTube privacy: "public", "unlisted", or "private".
+upload_post_youtube_privacy_status = "public"
+# Maximum number of running and queued cross-post jobs per process. When the
+# limit is reached, video generation still succeeds and only cross-posting is
+# rejected.
+# Cross-post jobs run in the current process and are not resumed after restart.
+upload_post_max_pending_tasks = 10
+
+# =============================================================================
+# Whisper Subtitles / Whisper 字幕
+# =============================================================================
+
+[whisper]
+# The model is downloaded automatically on first use unless a matching local
+# directory exists at ./models/whisper-{model_size}.
+model_size = "large-v3"
+# device: "cpu" or "cuda". Common compute types include "int8" for CPU and
+# "float16" or "int8_float16" for CUDA.
+device = "cpu"
+compute_type = "int8"
+
+# =============================================================================
+# Material Request Proxy / 素材请求代理
+# =============================================================================
+
+[proxy]
+# Optional proxy used by Pexels, Pixabay, Coverr, and material downloads.
+# Format: "http://<username>:<password>@<proxy>:<port>"
+# Documentation: https://requests.readthedocs.io/en/latest/user/advanced/#proxies
+# http = "http://127.0.0.1:3128"
+# https = "http://127.0.0.1:1080"
+
+# =============================================================================
+# TTS Providers / 语音合成服务
+# =============================================================================
+
+[azure]
+# Azure Speech TTS credentials. These are separate from Azure OpenAI settings.
+# API key: https://portal.azure.com/#view/Microsoft_Azure_ProjectOxford/CognitiveServicesHub/~/SpeechServices
+speech_key = ""
+speech_region = ""
+
+[siliconflow]
+# SiliconFlow TTS API key: https://siliconflow.cn/
+api_key = ""
+
+[elevenlabs]
+# API key: https://elevenlabs.io/app/settings/api-keys
+# Favorite voices in the ElevenLabs voice library are shown in the WebUI.
+api_key = ""
+# Available models include eleven_multilingual_v2, eleven_flash_v2_5, and eleven_v3.
+model_id = "eleven_multilingual_v2"
+# Video-to-Music uses a separate model family while sharing the same API key.
+music_model_id = "music_v2"
+music_timeout = 600
+
+[chatterbox]
+# OpenAI-compatible Chatterbox TTS server. The defaults target
+# travisvn/chatterbox-tts-api running locally on port 4123.
+base_url = "http://127.0.0.1:4123/v1"
+api_key = ""
+model_id = "chatterbox"
+# Voice names exposed by the configured Chatterbox server.
+voices = ["default-Female"]
+
+# =============================================================================
+# Auto video / 一条命令出视频 (auto_video.py)
+# =============================================================================
+
+[auto_video]
+# Storyboard renderer: "motion" (smooth camera moves, transitions, captions)
+# or "classic" (the original ffmpeg pan/static clips), or "remotion" for the
+# animated explainer pipeline (app/services/motion_video.py): motion-graphics
+# scenes (numbers, charts, comparisons, lists) mixed with Z-Image illustrations.
+# It needs `npm install` in remotion/ (Node 18+) and the zimage_* model files.
+renderer = "motion"
+# remotion_concurrency = 6           # render threads
+# zimage_model = "/home/youruser/models/zimage/z_image_turbo-Q6_K.gguf"
+# zimage_vae = "/home/youruser/models/zimage/ae.safetensors"
+# zimage_llm = "/home/youruser/models/zimage/Qwen3-4B-Instruct-2507-Q6_K.gguf"
+# zimage_binary = "/home/youruser/tools/sdcpp-vulkan/build/bin/sd-cli"
+# zimage_steps = 8
+# zimage_size_9x16 = "720x1280"
+# zimage_threads = 8
+# fact_check = true                  # remotion: figures in the brief must be found on Wikipedia or are removed
+# wikipedia_user_agent = ""          # add your own contact (URL or e-mail) per Wikimedia's User-Agent policy
+# "期刊" in the video topic makes a video about a new study (app/services/journal_video.py):
+# journal_duration = 60
+# journal_length_max_ratio = 1.15     # spoken length may run at most this much over journal_duration
+# journal_max_age_days = 21           # only press releases this recent
+# Script polishing (motion_video.polish_script): the free local model (deploy/local-llm.service),
+# then GPT via the Codex CLI wrapper (~/.local/bin/codex-ro); the paid DeepSeek pass only when polish_with_api = true.
+# local_llm_url = "http://127.0.0.1:8081"
+# polish_with_api = false
+# gpt_script_review = true
+# journal_voice_name = "zh-CN-YunxiNeural-Male"   # lighter than the topic videos' voice
+# journal_voice_rate = 1.1
+# A message with a link in the video topic is summarised instead (app/services/video_digest.py):
+# yt_dlp = "~/tools/yt-dlp-venv/bin/yt-dlp"
+# yt_dlp_cookies = ""                # cookies.txt for sites that need a login (Bilibili from abroad, Douyin)
+# whisper_binary = "~/tools/whisper.cpp/build/bin/whisper-cli"   # built with -DGGML_VULKAN=1
+# whisper_model = "~/models/whisper/ggml-large-v3-turbo-q8_0.bin"
+# whisper_vad_model = "~/models/whisper/ggml-silero-v5.1.2.bin"  # optional voice activity detection
+# whisper_threads = 8
+# digest_max_hours = 4
+# digest_playlist_max = 5
+# digest_keep = 20
+# max_digests_per_day = 20
+fps = 30
+# Most boundaries are hard cuts; this share gets a short dissolve, placed where
+# a new point starts (new caption or info card).
+transition_seconds = 0.3
+soft_transition_share = 0.2
+# Shots longer than this get a second camera move on the same image.
+two_moves_after_seconds = 6.0
+# Average shot length the script aims for: more, shorter shots while the fast
+# remote image worker is online; fewer when pictures come from the slow fallback.
+scene_seconds_online = 3.5
+scene_seconds_offline = 5.0
+captions = true          # top caption when a new point starts, above all transitions
+caption_seconds = 2.6    # how long a top caption stays (longer with numbers)
+caption_min_gap = 4.0    # skip captions closer than this to the previous one
+self_check = true        # LLM pass that fixes picture/voice contradictions before drawing
+max_fact_age_days = 365  # daily topics with older changing facts (prices, wages) are skipped
+vignette = 0.18          # 0 disables the darkened corners
+grade_faded = 0.3        # light faded/worn colour grade, 0 = off, 1 = strong
+# Appended to every generated image prompt (shared mood for the whole video).
+image_mood = "slightly faded and worn look, a hint of urban decline, subdued melancholic mood"
+motion_preset = "veryfast"
+motion_crf = 18
+final_preset = "veryfast"
+final_crf = 23
+subtitle_font_size = 18  # classic renderer only (the WebUI default stays 12)
+# Motion renderer subtitles, in output pixels: lines are measured against the
+# frame width minus the side margins, so they never run off screen.
+subtitle_px = 68           # drawn size of one Chinese character
+subtitle_font_scale = 1.45 # ASS Fontsize per pixel of CJK glyph (Noto Sans CJK line height)
+subtitle_outline = 5
+subtitle_side_margin = 0.06
+subtitle_bottom_margin = 0.19
+ffmpeg_threads = 2
+# Background music: "" = none, "random" = a built-in song, or a song file name.
+bgm = "random"
+bgm_volume = 0.12
+default_duration = 60
+voice_rate = 1.0
+# Model for unattended runs only (the WebUI keeps [app] <provider>_model_name).
+# deepseek-flash answered the storyboard prompts in ~10 s; v4-pro took 1-3 min.
+llm_model = "deepseek-flash"
+# DeepSeek reasoning models think before answering, and the thinking counts
+# against max_tokens: a 17-shot storyboard was cut off mid-JSON at 16384.
+# Billing follows the tokens actually used, so a high cap costs nothing extra.
+llm_max_tokens = 65536
+llm_timeout = 600
+# voice_name = "zh-CN-YunjianNeural-Male"   # defaults to [ui] voice_name
+
+# Where images come from: "sdcpp" (this server's CPU) or "remote_worker" (a GPU
+# machine that polls storage/auto_video/remote_jobs over SSH, e.g. a laptop running
+# Z-Image-Turbo). Falls back to sdcpp when the worker's heartbeat is stale.
+image_backend = "sdcpp"
+remote_worker_size = "720x1280"
+remote_worker_steps = 8
+remote_worker_timeout = 1200
+remote_worker_stale_seconds = 180
+# When the worker is offline, wait this long for it before falling back to the
+# (much lower quality) local generator. 0 = fall back immediately. An order
+# waits once; the wait is also cut short so the fallback can still finish
+# within order_timeout (fallback_seconds_per_image per picture + render).
+remote_worker_wait_offline = 14400
+fallback_seconds_per_image = 420
+
+# Local CPU image generation with stable-diffusion.cpp.
+sdcpp_binary = "/home/youruser/tools/sdcpp/build/bin/sd-cli"
+sdcpp_model = "/home/youruser/models/sd/DreamShaper8_LCM_q4_0.gguf"
+# Tiny decoder in diffusers format (madebyollin/taesd diffusion_pytorch_model.safetensors):
+# decodes in ~8 s instead of ~200 s on 2 CPU cores with no visible quality loss.
+sdcpp_taesd = "/home/youruser/models/sd/taesd_diffusers.safetensors"
+# Measured on 2 Xeon 8255C cores at 512x768: ~56 s per step, ~2.1 GB peak.
+sdcpp_steps = 6
+sdcpp_cfg_scale = 1.5
+sdcpp_sampler = "lcm"
+sdcpp_seed = 42
+sdcpp_threads = 2
+sdcpp_timeout = 1800
+sdcpp_retry_count = 2
+sdcpp_memory = "2G"
+# "male": every person in generated images is a man ("" = natural mix, the default).
+people_gender = ""
+sdcpp_extra_args = ["--mmap"]
+
+# Resource caps for heavy jobs (see app/services/resource_guard.py).
+limit_wrapper = "/home/youruser/tools/limited-run"
+limit_cpu = "200%"
+limit_swap = "1G"
+pipeline_memory = "1200M"
+# Shared by every checkout and process: only one heavy step runs at a time.
+heavy_lock_file = "/tmp/mpt-heavy-job.lock"
+min_available_mb = 1200
+min_available_with_swap_mb = 2600
+# Server-local times when other scheduled jobs run; heavy steps wait them out.
+quiet_windows = ["15:25-15:40", "20:25-20:45", "21:25-21:45"]
+capacity_max_wait = 10800
+
+# Phone delivery and orders through ntfy. Send a topic to ntfy_topic to order a
+# video; finished videos are pushed back to the same topic.
+ntfy_server = "https://ntfy.sh"
+ntfy_topic = ""
+attach_max_mb = 14
+attach_when_link = false   # with a download link, push the link only (ntfy.sh quota)
+push_cover = true          # attach the cover image (title across the middle) to the push
+download_url_template = ""   # e.g. "http://<server>/moneyprinter-downloads/{task_id}/final_video.mp4"
+max_queue = 5
+max_orders_per_day = 6
+order_timeout = 25200
+
+# --- Journal explainer pipeline (renderer = "remotion"); the values shown are the code's defaults ---
+# motion_engine = "remotion"         # "hyperframes" renders with HyperFrames (npx hyperframes) instead of Remotion
+# remotion_timeout = 3600
+# hyperframes_timeout = 1800
+# claude_first = false               # true: the Claude CLI (~/.local/bin/claude) writes scripts, DeepSeek only stands in
+# claude_model = "sonnet"            # "opus" writes better and is slower
+# opening_workshop = true            # title and opening question written and read-tested on their own (opening.py)
+# gpt_final_review = true            # a last GPT read of the Chinese script before rendering
+# smart_captions = true              # captions split where the sense pauses, by the LLM
+# tighten_pauses = true              # shorten the TTS voice's pauses
+# scene_backgrounds = true           # a dimmed picture behind text shots (one more image per shot)
+# sfx = true                         # sound effects on scene changes
+# length_min_ratio = 0.85            # spoken length allowed around the target duration
+# length_max_ratio = 1.35
+# keep_videos = 3                    # finished videos kept on disk and in the share folder
+# journal_per_day = 3                # journal videos made per day (the daily one plus fill-ups for the posting queue)
+# journal_propose_count = 10         # topics in the morning list
+# journal_choose_by = "09:00"        # shown in the morning list; keep in step with mpt-journal-daily.timer
+# journal_max_age_days_journals = 45 # how far back the OpenAlex journal listing goes
+# journal_bgm = ""                   # a track path relative to the project root, or "none"
+# journal_bgm_credit = ""            # credit line for the track (Chinese description)
+# journal_bgm_credit_en = ""
+# journal_bgm_volume = 0.23
+# english_version = true             # also make an English version of every journal video
+# english_voice_name = "en-US-AndrewNeural-Male"
+# english_voice_rate = 1.0
+# Download links: deploy/share_server.py serves share_dir; share_base_url is how the phone reaches it.
+# share_base_url = ""                # e.g. "https://your-host.example.com" or "http://100.64.0.1:8090" (your tailnet address)
+# share_dir = ""                     # defaults to storage/share
+# share_note = ""                    # a line added under the link, e.g. that the phone needs the VPN on
+# webui_unload_url = ""              # optional: URL that asks another sd-server on this machine to unload its model
+# Auto-posting (off by default). It drives the creator sites with a logged-in headless browser
+# (Playwright in ~/tools/browser-venv; scripts/douyin_browser.py, scripts/tiktok_browser.py).
+# Read the risks in README.md before turning it on.
+# douyin_auto_post = false
+# douyin_visibility = "public"       # public / friends / private
+# douyin_declare_ai = false          # tick Douyin's "AI generated" declaration
+# tiktok_auto_post = false
+# tiktok_visibility = "public"
+# tiktok_ai_label = true             # TikTok's AI-generated label
+
+# =============================================================================
+# WebUI Preferences / WebUI 偏好
+# =============================================================================
+
+[ui]
+# Hide generation logs in the WebUI.
+hide_log = false
+
+# The WebUI writes the remaining preferences automatically. Uncomment values
+# below only when you want to define initial defaults manually.
+# language = "zh"
+# tts_server = "azure-tts-v1"
+# voice_name = ""
+# font_name = "MicrosoftYaHeiBold.ttc"
+# font_size = 60
+# text_fore_color = "#FFFFFF"
+# subtitle_position = "bottom" # "top", "center", "bottom", or "custom"
+# custom_position = 70.0       # Percentage from the top when using "custom"
+# subtitle_background_enabled = false
+# subtitle_background_color = "#000000"
+# rounded_subtitle_background = false

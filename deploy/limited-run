@@ -1,0 +1,20 @@
+#!/bin/bash
+# Run a command in its own systemd unit with hard resource caps, so a heavy job
+# (image generation, compiling, video encoding) can never starve the other
+# services on this small server. If the cap is hit, only this job is killed.
+# Installed at /home/youruser/tools/limited-run.
+#   LIMIT_MEM   hard memory cap      (default 2G)
+#   LIMIT_SWAP  extra swap allowance (default 1G)
+#   LIMIT_CPU   CPU quota            (default 200% = 2 of 4 cores)
+#   LIMIT_UNIT  unit name, so a caller can stop it after a timeout (optional)
+unit_args=()
+[ -n "$LIMIT_UNIT" ] && unit_args=(--unit="$LIMIT_UNIT")
+exec sudo systemd-run --quiet --wait --pipe --collect "${unit_args[@]}" \
+  --uid="$(id -u)" --gid="$(id -g)" \
+  --working-directory="$PWD" \
+  -p MemoryMax="${LIMIT_MEM:-2G}" -p MemorySwapMax="${LIMIT_SWAP:-1G}" \
+  -p CPUQuota="${LIMIT_CPU:-200%}" -p Nice=19 -p IOSchedulingClass=idle \
+  -p OOMScoreAdjust=1000 \
+  --setenv=HOME="$HOME" --setenv=PATH="$PATH" --setenv=LANG=C.UTF-8 \
+  --setenv=MPT_LIMITED=1 \
+  -- "$@"

@@ -1,0 +1,19 @@
+[Unit]
+Description=Local open-source LLM (llama.cpp server) for free script polishing; OpenAI-style API on 127.0.0.1:8081
+After=network.target
+
+[Service]
+User=youruser
+# current.gguf is a link to the model file you chose. Strictly CPU (--device none):
+# the iGPU belongs to Z-Image, and llama.cpp would otherwise still push big batches onto it, which
+# crashes ("device lost") with an 18 GB model. The weights stay memory-mapped page cache, which the
+# kernel hands back whenever Z-Image needs the memory (--no-repack: the CPU's repacked copy of the
+# weights would be ~10 GB of memory that cannot be handed back). 8k context: a script plus the
+# model's reasoning fits, and the cache stays ~1.6 GB.
+ExecStart=/home/youruser/tools/llama.cpp/build/bin/llama-server -m /home/youruser/models/llm/current.gguf --host 127.0.0.1 --port 8081 -c 8192 -t 8 --jinja --device none --no-repack
+Restart=on-failure
+RestartSec=30
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

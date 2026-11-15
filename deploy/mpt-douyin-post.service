@@ -1,0 +1,10 @@
+[Unit]
+Description=MoneyPrinterTurbo: post the oldest waiting journal video on Douyin (app/services/douyin.py)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=youruser
+WorkingDirectory=/home/youruser/apps/journal-video
+ExecStart=/home/youruser/apps/journal-video/.venv/bin/python -X utf8 -m app.services.douyin --post-next
+TimeoutStartSec=45min

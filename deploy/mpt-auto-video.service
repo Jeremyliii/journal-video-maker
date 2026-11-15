@@ -1,0 +1,19 @@
+# Takes video orders from the ntfy video topic and runs them one at a time.
+# Each order runs in its own capped unit via /home/youruser/tools/limited-run;
+# this listener itself only waits on the network.
+[Unit]
+Description=MoneyPrinterTurbo auto video (ntfy orders)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=youruser
+WorkingDirectory=/home/youruser/apps/journal-video
+ExecStart=/home/youruser/apps/journal-video/.venv/bin/python auto_video.py listen
+Restart=always
+RestartSec=30
+Nice=10
+MemoryMax=400M
+
+[Install]
+WantedBy=multi-user.target

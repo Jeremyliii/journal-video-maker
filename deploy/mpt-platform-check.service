@@ -1,0 +1,14 @@
+[Unit]
+Description=MoneyPrinterTurbo: daily check that YouTube, Bilibili, TikTok and Whisper still work
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=youruser
+WorkingDirectory=/home/youruser/apps/journal-video
+ExecStart=/home/youruser/apps/journal-video/.venv/bin/python scripts/platform_check.py --notify
+# a failing platform is reported through ntfy; the unit itself should not show as failed
+SuccessExitStatus=1
+TimeoutStartSec=20min
+Nice=10

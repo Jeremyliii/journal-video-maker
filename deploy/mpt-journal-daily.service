@@ -1,0 +1,9 @@
+[Unit]
+Description=MoneyPrinterTurbo: queue today's journal video (a new study, made by mpt-motion-listener)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=youruser
+WorkingDirectory=/home/youruser/apps/journal-video
+ExecStart=/home/youruser/apps/journal-video/.venv/bin/python -m app.services.journal_video --daily
