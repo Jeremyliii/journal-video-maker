@@ -1,8 +1,8 @@
-"""TikTok account for posting the English journal videos.
+"""TikTok account for posting the English journal videos (2026-11-11).
 
-Like app/services/douyin.py: a headless browser that stays logged in as the account holder. "TikTok登录" typed into the
+Like app/services/douyin.py: a headless browser that stays logged in as the user. "TikTok登录" typed into the
 ntfy topic starts scripts/tiktok_browser.py; the QR code comes back as an ntfy picture (again each time
-TikTok renews it) and the account holder scans it with the TikTok app. The login is kept in
+TikTok renews it) and the user scans it with the TikTok app. The login is kept in
 ~/.config/mpt-tiktok/profile (mode 700). A puzzle or other human check is reported, never bypassed.
 """
 
@@ -28,11 +28,14 @@ MAX_CODES = 6
 _running = threading.Lock()
 
 
-def logged_in() -> bool:
+def logged_in() -> bool | None:
+    """True / False, or None when it could not be looked at (profile busy, browser would not start, too slow): that is
+    no news about the login and is not reported as a lapse (audit 2026-12-05)."""
     try:
-        return subprocess.run([str(BROWSER_PYTHON), str(SCRIPT), "check", str(PROFILE)], timeout=120).returncode == 0
+        code = subprocess.run([str(BROWSER_PYTHON), str(SCRIPT), "check", str(PROFILE)], timeout=120).returncode
     except (OSError, subprocess.TimeoutExpired):
-        return False
+        return None
+    return None if code == 75 else code == 0
 
 
 def _login(notify, mirror: Path | None = None) -> int:
@@ -67,7 +70,7 @@ def _login(notify, mirror: Path | None = None) -> int:
     except (OSError, ValueError):
         pass
     if process.returncode == 0:
-        notify("TikTok 登录好了，登录状态保存在这台机器上。", title="TikTok 已登录", tags=["white_check_mark"])
+        notify("TikTok 登录好了，登录状态保存在小主机上。", title="TikTok 已登录", tags=["white_check_mark"])
     elif process.returncode == 3:
         notify("TikTok 弹出了人机验证（拼图之类），我不会去绕过它。过一会儿再发“TikTok登录”试试。", title="TikTok 登录没成功", tags=["warning"])
     else:
@@ -128,6 +131,38 @@ def enqueue(task_id: str) -> bool:
     return True
 
 
+def problems(task_id: str) -> list[str]:
+    """What the look at the finished English video found wrong (visual_review.json, motion_video.final_look)."""
+    try:
+        seen = json.loads((Path(utils.storage_dir("motion")) / task_id / "visual_review.json").read_text("utf-8"))
+    except (OSError, ValueError):
+        return []  # made before the English videos were looked at
+    return [f"画面：{p}" for p in seen.get("problems") or ["成片画面有问题"]] if not seen.get("ok", True) else []
+
+
+def enqueue_checked(task_id: str, notify=None) -> bool:
+    """Queue a finished English video for TikTok unless the look at it found a problem (2026-11-20: the English
+    versions are checked like the Chinese ones); then the user is told and it waits for a fix
+    ("python -m app.services.tiktok --add <id>" queues it by hand)."""
+    found = problems(task_id)
+    if not found:
+        try:  # the same English video goes to the user's YouTube channel as a Short (2026-11-30)
+            from app.config import config as _config
+
+            if _config.auto_video.get("youtube_auto_post", True):
+                from app.services import youtube
+
+                youtube.enqueue(task_id)
+        except Exception as exc:  # noqa: BLE001 (TikTok goes on regardless)
+            logger.warning(f"youtube: {task_id} not queued: {exc}")
+        return enqueue(task_id)
+    logger.warning(f"tiktok: {task_id} held back: {found}")
+    if notify:
+        notify("英文版画面检查发现问题，没有排进 TikTok 发布队列：\n" + "\n".join(f"· {p}" for p in found[:6])
+               + f"\n告诉 Claude 修这期（英文任务 {task_id[:8]}），修好再发。", title="这期先不发 TikTok", tags=["warning"])
+    return False
+
+
 def _cover(root: Path, plan: dict) -> Path | None:
     """The Douyin cover in English: the paper's first page on top, the journal badge and the title under it."""
     from app.services import douyin
@@ -164,6 +199,30 @@ def post(task_id: str, cfg: dict, notify=None, *, visibility: str | None = None,
         tags = [str(t).lstrip("#").strip().replace(" ", "") for t in plan.get("hashtags") or [] if str(t).strip()][:6]
         visibility = visibility or str(cfg.get("tiktok_visibility", "public"))
         out = root / "tiktok"
+        if not dry_run:  # never twice: the same title already up this week counts as posted (Douyin posted one twice, 2026-11-23)
+            listing = Path(utils.storage_dir("tiktok", create=True)) / "works-before-post.json"
+            try:
+                code = subprocess.run([str(BROWSER_PYTHON), str(SCRIPT), "works", str(PROFILE), str(listing)], timeout=300).returncode
+                rows = json.loads(listing.read_text("utf-8")) if code == 0 else []
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(f"tiktok: list of posts not read before posting: {exc}")
+                rows = []
+            attempt = out / "attempt.json"
+            if not rows and attempt.is_file():
+                # tried before and the list cannot tell whether it went out: never posted blind, and said (audit 2026-12-05)
+                logger.warning(f"tiktok: {task_id} was tried before and the list of posts is unreadable; not posted again")
+                if notify:
+                    notify(f"TikTok：任务 {task_id[:8]} 之前试发过，现在读不到作品列表，不知道发没发出去，为了不重复先不发。"
+                           "请在 TikTok 上看一眼；告诉 Claude 结果。", title="TikTok 这条先不发", tags=["warning"])
+                return False
+            out.mkdir(parents=True, exist_ok=True)
+            attempt.write_text(json.dumps({"at": time.time()}), "utf-8")
+            same = [r for r in rows if title[:48] and title[:48] in str(r.get("text") or "") and time.time() - float(r.get("created") or 0) < 7 * 86400]
+            if same:
+                mark.write_text(json.dumps({"at": float(same[0].get("created") or time.time()), "visibility": visibility, "title": title,
+                                            "state": same[0], "found_before_posting": True}, ensure_ascii=False), "utf-8")
+                logger.warning(f"tiktok: {task_id} is already on the account ({same[0].get('id')}), not posted again")
+                return True
         command = [str(BROWSER_PYTHON), str(SCRIPT), "publish", str(PROFILE), str(video), str(out), "--text", text,
                    "--tags", ",".join(tags), "--visibility", visibility]
         cover = None
@@ -198,6 +257,43 @@ def post(task_id: str, cfg: dict, notify=None, *, visibility: str | None = None,
         return False
 
 
+def douyin_plays(base: Path) -> dict[str, int]:
+    """Chinese task id -> its Douyin plays, for the task posted and every task it was remade from (redo_of.txt)."""
+    plays: dict[str, int] = {}
+    for mark in base.glob("*/douyin.json"):
+        try:
+            meta = json.loads(mark.read_text("utf-8"))
+        except (OSError, ValueError):
+            continue
+        n = int(((meta.get("state") or {}).get("plays")) or 0)
+        at = mark.parent
+        for _ in range(8):
+            plays[at.name] = max(plays.get(at.name, 0), n)
+            if not (at / "redo_of.txt").is_file():
+                break
+            at = base / (at / "redo_of.txt").read_text("utf-8").strip()
+    return plays
+
+
+def best_first(tasks: list[str], base: Path) -> list[str]:
+    """The queue with the video whose Chinese twin drew the most plays on Douyin first (2026-12-03, TikTok down
+    to one post a day: only the best); without numbers the order stays."""
+    plays = douyin_plays(base)
+
+    def score(task: str) -> int:
+        try:
+            return plays.get((base / task / "english_of.txt").read_text("utf-8").strip(), 0)
+        except OSError:
+            return 0
+    def failed_lately(task: str) -> bool:  # the one that failed last time goes last: it held the queue for days (audit 2026-12-05)
+        try:
+            state = json.loads((base / task / "tiktok" / "result.json").read_text("utf-8"))
+            return state.get("state") in ("error", "blocked") and time.time() - float(state.get("at") or 0) < 86400
+        except (OSError, ValueError):
+            return False
+    return sorted(tasks, key=lambda t: (failed_lately(t), -score(t)))  # stable: equal keys keep their order
+
+
 def post_next(cfg: dict, notify=None) -> str | None:
     base = Path(utils.storage_dir("motion"))
     tasks = queued()
@@ -208,7 +304,12 @@ def post_next(cfg: dict, notify=None) -> str | None:
     if not tasks:
         logger.info("tiktok queue is empty")
         return None
-    task_id = tasks[0]
+    from app.services import douyin
+
+    task_id = douyin.first_ready("TikTok", best_first([t for t in tasks if (base / t / "output" / "final_video.mp4").is_file()], base),
+                                 english=True, notify=notify)  # checked before posting (audit 2026-12-04)
+    if task_id is None:
+        return None
     if not post(task_id, cfg, notify):
         return None
     _save([t for t in queued() if t != task_id])
@@ -237,6 +338,13 @@ def check_posts(cfg: dict, notify=None) -> int:
         if code == 1:
             say("TikTok 登录过期了，没法检查审核状态，排队的视频也发不出去。发“TikTok登录”重新扫码。", title="TikTok 需要重新登录", tags=["warning"])
         logger.warning(f"tiktok check: the list of posts was not read (exit {code})")
+        if code != 1:  # say so once a day: a check that cannot look is no check (it failed unnoticed, 2026-11-20)
+            flag = Path(utils.storage_dir("tiktok", create=True)) / "check_failed.txt"
+            today = time.strftime("%Y-%m-%d")
+            if not (flag.is_file() and flag.read_text("utf-8").strip() == today):
+                flag.write_text(today, "utf-8")
+                say(f"TikTok 发后检查读不到作品列表（退出码 {code}），今天发的英文版有没有被限流、下架，现在看不到。告诉 Claude 修。",
+                    title="TikTok 检查失灵", tags=["warning"])
         return 0
     rows = json.loads(out.read_text("utf-8"))
     reported = 0

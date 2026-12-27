@@ -1,7 +1,7 @@
-"""Polyphone check for the voice-over (降血压 was once read xiáng, as in 降服).
+"""Polyphone check for the voice-over (2026-10-28: 降血压 was read xiáng, as in 降服).
 
 The free edge voice takes plain text only (no SSML phoneme tags), so its own guess decides how a
-polyphone is read. Listen first, fix only what is wrong:
+polyphone is read. Listen first, fix only what is wrong (decided 2026-10-28):
 
 1. voice the script as written, except characters it has misread before (pronounce_learned.json);
 2. whisper.cpp writes down what was said; a polyphone heard as another of its own readings is a
@@ -18,13 +18,19 @@ intonation stays natural.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
-from pypinyin import Style, pinyin
+from pypinyin import Style, load_phrases_dict, pinyin
+
+# words pypinyin gets wrong (补觉 came out bu jue and blocked a correct voice, 2026-12-25)
+load_phrases_dict({"补觉": [["bǔ"], ["jiào"]], "午觉": [["wǔ"], ["jiào"]], "懒觉": [["lǎn"], ["jiào"]],
+                   "回笼觉": [["huí"], ["lóng"], ["jiào"]], "觉少": [["jiào"], ["shǎo"]]})
 
 # character -> {reading: stand-in with only that reading}. A reading missing here is left as written.
 STAND_INS: dict[str, dict[str, str]] = {
     "降": {"jiàng": "匠", "xiáng": "详"},
+    "觉": {"jiào": "叫", "jué": "绝"},   # 补觉 read as jue by the voice (2026-12-25)
     "量": {"liàng": "亮", "liáng": "粮"},
     "重": {"zhòng": "众", "chóng": "虫"},
     "长": {"cháng": "常", "zhǎng": "掌"},
@@ -265,9 +271,25 @@ def words(made) -> list[str]:
     return [c.content for c in getattr(made, "cues", None) or []]
 
 
+def _unstand(split: list[str], script: str) -> list[str]:
+    """The voice's words with stand-ins put back to the script's characters (补叫 → 补觉): a stand-in read as its
+    own word made the split review call a right split wrong and reword 补觉 away (2026-12-25)."""
+    back = {stand: ch for ch, readings in STAND_INS.items() for stand in readings.values()}
+    out = []
+    for w in split:
+        if w and w not in script:
+            fixed = "".join(back.get(c, c) for c in w)
+            if fixed in script:
+                w = fixed
+        out.append(w)
+    return out
+
+
 def split_review(script: str, split: list[str], task_id: str) -> list[dict]:
     """The LLM's list of places where the voice split the script against its meaning."""
     from app.services import storyboard_workflow as workflow
+
+    split = _unstand(split, script)
 
     answer = workflow._request_json(SPLIT_PROMPT.format(script=script, split=" | ".join(split)),
                                     task_id=task_id, stage="pronounce")
@@ -294,10 +316,143 @@ def apply_fixes(text: str, fixes: dict[str, str]) -> str:
     return text
 
 
+# Verbs with the result complement 对 ("guessed right"). Split from the verb, 对 is heard as the preposition
+# "towards": "能猜 | 对它是什么心情" (2026-11-20, a posted video taken down for it). The LLM review
+# missed it, so this one is found by rule, not by the LLM.
+RESULT_DUI_VERBS = set("猜做答说选找认看听押算写读蒙问叫排用穿走站学教弄搞填数记分投买判配")
+
+
+def hard_splits(script: str, split: list[str]) -> list[dict]:
+    """Places the voice's split is wrong by rule (a verb cut from its result complement 对), as split_review reports
+    them; none can be mended with a break, so they go on to be reworded (motion_video._reword)."""
+    found, pos = [], 0
+    for piece in split:
+        at = script.find(piece, pos)
+        if at < 0:
+            continue
+        pos = at + len(piece)
+        tag = script.startswith(("对不对", "对吧", "对么"), at)  # "说对不对" asks a question, it is split right
+        if piece.startswith("对") and not tag and at > 0 and script[at - 1] in RESULT_DUI_VERBS:
+            stop = r"[，。？！、；：,.?!;:\s]"
+            phrase = re.split(stop, script[max(0, at - 3):at])[-1] + re.split(stop, script[at:at + 4])[0]  # within the clause
+            found.append({"phrase": phrase, "wrong": f"{script[at - 1]}|{piece}", "right": f"{script[at - 1]}对|{script[at + 1:at + 3]}",
+                          "voice": "", "by": "rule"})
+    return found
+
+
+# ------------------------------------------------------------------ prosody check by rule (2026-11-20)
+# The LLM review of the voice's word split missed "能猜 | 对它是什么心情" and the video went out. Open-source
+# models now judge where the script may break: PaddleSpeech's prosody predictor (scripts/rhy_predict.py, run in
+# ~/tools/rhy-venv) and jieba's dictionary; the voice's own word timings say where it really pauses and which
+# characters it reads as one word. Found by rule:
+#   A  a pause of PAUSE_MIN or more where the script has no mark and the predictor sees no boundary at all
+#      ("猜 | 对它", "你 | 家狗");
+#   D  a word of the voice that is no dictionary word itself, runs into the next dictionary word and cuts it, where
+#      the predictor also keeps the cut word whole ("听叫 | 声", "认难 | 受", "挑眉次 | 数").
+# A D is first mended with a break before the cut word; an A, or a D still there, is said another way
+# (motion_video._reword, each wording tried on the voice before it is used).
+PAUSE_MIN = 0.08
+RHY_PYTHON = Path.home() / "tools" / "rhy-venv" / "bin" / "python"
+RHY_SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "rhy_predict.py"
+KEPT = re.compile(r"[A-Za-z0-9\u4e00-\u9fa5]")
+_levels_cache: dict[str, list[int]] = {}
+
+
+def prosody_levels(text: str) -> list[int]:
+    """The predicted boundary after each kept character of ``text`` (0 none, 1 prosodic word … 4 sentence)."""
+    import subprocess
+
+    if text not in _levels_cache:
+        done = subprocess.run([str(RHY_PYTHON), str(RHY_SCRIPT)], input=json.dumps(text, ensure_ascii=False) + "\n",
+                              capture_output=True, text=True, timeout=300)
+        answer = json.loads(done.stdout.strip().splitlines()[-1])
+        if len(answer["levels"]) != len(answer["chars"]):
+            raise RuntimeError("prosody predictor: labels and characters do not line up")
+        _levels_cache[text] = answer["levels"]
+    return _levels_cache[text]
+
+
+def timed_words(made) -> list[tuple[str, float, float]]:
+    return [(c.content, c.start.total_seconds(), c.end.total_seconds()) for c in getattr(made, "cues", None) or []]
+
+
+def _clause(script: str, start: int, end: int) -> str:
+    """script[start:end] widened by up to three characters each way, within the clause."""
+    stop = r"[，。？！、；：,.?!;:\s“”《》（）]"
+    return re.split(stop, script[max(0, start - 3):start])[-1] + script[start:end] + re.split(stop, script[end:end + 3])[0]
+
+
+def prosody_problems(script: str, timed: list[tuple[str, float, float]]) -> list[dict]:
+    """Rule A and D problems (see above), reported like split_review's."""
+    import jieba
+
+    jieba.setLogLevel(60)
+    kept = [i for i, ch in enumerate(script) if KEPT.match(ch)]   # kept character k -> its place in the script
+    levels = prosody_levels(script)
+    spans, k = [], 0
+    for text, start, end in timed:
+        n = sum(1 for ch in text.lower() if KEPT.match(ch))
+        if n:
+            spans.append((k, k + n, start, end, text))
+            k += n
+    if k != len(kept) or len(levels) != len(kept):
+        raise RuntimeError(f"voice words and script do not line up ({k} vs {len(kept)} characters)")
+    word_of, at = {}, 0  # script place -> (dictionary word number, is a word of two or more Chinese characters)
+    for n, word in enumerate(jieba.cut(script, HMM=False)):
+        for d in range(len(word)):
+            word_of[at + d] = (n, len(word) >= 2 and bool(re.fullmatch(r"[\u4e00-\u9fa5]+", word)))
+        at += len(word)
+    found = []
+    for (a0, a1, _, end, t0), (b0, _, start, _, t1) in zip(spans, spans[1:]):
+        i, j = kept[a1 - 1], kept[b0]
+        if j - i == 1 and levels[a1 - 1] == 0 and start - end >= PAUSE_MIN:   # no mark between, no boundary predicted
+            found.append({"phrase": _clause(script, i, j + 1), "wrong": f"{script[i]}|{script[j]}（停了 {start - end:.2f} 秒）",
+                          "right": f"{script[i]}{script[j]}", "voice": "", "by": "prosody"})
+    for a0, a1, _, _, text in spans:
+        if a1 - a0 < 2 or re.search(r"\d", text) or jieba.dt.FREQ.get(text.strip()):
+            continue  # numbers; a real word of its own ("不只是", "露出来") is a reading, the faults were not ("听叫", "认难")
+        first, last = kept[a0], kept[a1 - 1]
+        if len({word_of[q][0] for q in range(first, last + 1) if q in word_of}) < 2:
+            continue  # the voice's word is within one dictionary word
+        cuts = []
+        if last + 1 < len(script) and word_of.get(last + 1, (None,))[0] == word_of[last][0] and word_of[last][1] and levels[a1 - 1] == 0:
+            word = word_of[last][0]
+            cuts.append(min(q for q in word_of if word_of[q][0] == word))   # break before the word it cuts into
+        if a0 and word_of.get(first - 1, (None,))[0] == word_of[first][0] and word_of[first][1] and levels[a0 - 1] == 0:
+            word = word_of[first][0]
+            cuts.append(max(q for q in word_of if word_of[q][0] == word) + 1)  # break after the word it cuts
+        for cut in cuts:
+            phrase = _clause(script, cut - 1, cut + 1)
+            offset = script.find(phrase, max(0, cut - len(phrase)))
+            if offset < 0 or not 0 < cut - offset < len(phrase):
+                continue
+            found.append({"phrase": phrase, "wrong": f"读成了“{text}”", "right": f"{script[cut - 1]}|{script[cut]}",
+                          "voice": phrase[:cut - offset] + "|" + phrase[cut - offset:], "by": "prosody"})
+    return found
+
+
+def rule_problems(script: str, made) -> list[dict]:
+    """Every problem found by rule (hard_splits, prosody_problems); raises when the prosody check cannot run."""
+    found = hard_splits(script, _unstand(words(made), script)) + prosody_problems(script, timed_words(made))
+    seen, out = set(), []
+    for problem in found:
+        if problem["phrase"] not in seen:
+            seen.add(problem["phrase"])
+            out.append(problem)
+    return out
+
+
+def _merged(review: list[dict] | None, rules: list[dict]) -> list[dict] | None:
+    if review is None:
+        return None
+    return review + [r for r in rules if r["phrase"] not in {p.get("phrase") for p in review}]
+
+
 def split_checked(script: str, first, respeak, task_id: str) -> tuple[object, dict]:
     """``first`` is speak_checked's result for ``script``; ``respeak(text)`` voices ``text`` the same way.
-    Reviews the voice's word split, voices again with breaks at the wrong joins and reviews once more.
-    Returns (the result in use, report for split_check.json with what is still wrong in "left")."""
+    Reviews the voice's word split (the LLM, and the rules above), voices again with breaks at the wrong joins
+    and reviews once more. Returns (the result in use, report for split_check.json with what is still wrong in
+    "left"). When the rules cannot run, "rules" says so and the video is held back (douyin.voice_problems)."""
     from loguru import logger
 
     try:
@@ -305,8 +460,15 @@ def split_checked(script: str, first, respeak, task_id: str) -> tuple[object, di
     except Exception as exc:  # the review must not stop the video
         logger.warning(f"word-split review skipped: {type(exc).__name__}: {exc}")
         return first, {"skipped": str(exc)}
+    report = {}
+    try:
+        problems = _merged(problems, rule_problems(script, first[0]))
+        report["rules"] = "done"
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f"prosody rules skipped: {type(exc).__name__}: {exc}")
+        report["rules"] = f"skipped: {type(exc).__name__}: {str(exc)[:200]}"
     fixes = split_fixes(problems)
-    report = {"found": problems, "fixes": fixes}
+    report |= {"found": problems, "fixes": fixes}
     if not fixes:
         report["left"] = problems
         return first, report
@@ -314,8 +476,15 @@ def split_checked(script: str, first, respeak, task_id: str) -> tuple[object, di
     voiced = apply_fixes(script, fixes)
     result = respeak(voiced)
     try:
-        report["left"] = split_review(script, words(result[0]), task_id)  # the script as the viewer reads it
+        left = split_review(script, words(result[0]), task_id)  # the script as the viewer reads it
     except Exception as exc:
         logger.warning(f"second word-split review skipped: {type(exc).__name__}: {exc}")
         report["left"] = None
+        return result, report
+    try:
+        report["left"] = _merged(left, rule_problems(script, result[0]))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f"prosody rules skipped: {type(exc).__name__}: {exc}")
+        report["rules"] = f"skipped: {type(exc).__name__}: {str(exc)[:200]}"
+        report["left"] = left
     return result, report

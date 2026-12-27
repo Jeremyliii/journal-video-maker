@@ -18,6 +18,7 @@ Enable for ntfy orders with ``[auto_video] renderer = "remotion"``. Run one by h
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import secrets
@@ -45,11 +46,13 @@ from app.services.motion_prompts import (
     JOURNAL_ENDING,
     JOURNAL_HOOK_RULE,
     JOURNAL_REVIEW_GOAL,
+    AINEWS_RULE,
     JOURNAL_RULE,
     PAPER_SCENE_GUIDE,
     STANCE_RULE,
     TOPIC_ENDING,
     TOPIC_REVIEW_GOAL,
+    build_ainews_voiceover_prompt,
     build_journal_voiceover_prompt,
     build_length_fix_prompt,
     build_polish_prompt,
@@ -71,8 +74,8 @@ NUMBER = re.compile(r"\d+(?:\.\d+)?")
 FACT_ID = re.compile(r"^F\d+[：:]\s*")
 FIGURE = re.compile(r"\d+(?:\.\d+)?(?:%|万|亿|千|百)*")
 PUNCTUATION = re.compile(r"[\s，。！？、,.!?：:；;“”\"'‘’（）()《》…—\-]")
-# Book-title marks make the voice pause and stress the name like a quotation, which is
-# not wanted: the voice reads 《情绪》 as plain 情绪; captions keep the marks.
+# Book-title marks make the voice pause and stress the name like a quotation (2026-11-01):
+# the voice reads 《情绪》 as plain 情绪; captions keep the marks.
 VOICE_DROP = str.maketrans("", "", "《》")
 
 
@@ -103,6 +106,15 @@ def _journal(root: Path) -> dict | None:
     return _read(path) if path.is_file() else None
 
 
+def _style(root: Path | None) -> str:
+    """"academic" for the paper-figure style (2026-11-28; style.txt in the
+    task, or [auto_video] journal_style), else "classic"."""
+    path = root / "style.txt" if root is not None else None
+    if path is not None and path.is_file():
+        return path.read_text(encoding="utf-8").strip() or "classic"
+    return str(settings().get("journal_style") or "classic") if root is not None and _journal(root) is not None else "classic"
+
+
 def _lang(root: Path | None) -> str:
     """"en" for an English version made by english_version.py (lang.txt), else "zh"."""
     path = root / "lang.txt" if root is not None else None
@@ -110,7 +122,7 @@ def _lang(root: Path | None) -> str:
 
 
 def _ending(root: Path | None) -> str:
-    """The fixed last sentence: journal videos close on "知识"."""
+    """The fixed last sentence: journal videos close on "知识" (2026-10-27)."""
     return JOURNAL_ENDING if root is not None and _journal(root) is not None else TOPIC_ENDING
 
 
@@ -160,8 +172,8 @@ def _as_statement(scene: dict, reason: str) -> dict:
 
 MAX_JOURNAL_PICTURES = 5  # full-screen pictures in a journal video (4 until 2026-11-14), real photos first
 MAX_PAPER_SCROLLS = 2     # paper shots in the body, the page scrolling under a short headline
-# Shots that are words and figures get a picture behind them, dimmed and slowly moving (black cards
-# with only captions popping up are dull to watch): their sd_prompt is that picture.
+# Shots that are words and figures get a picture behind them, dimmed and slowly moving (2026-11-14:
+# captions alone over a plain card were dull): their sd_prompt is that picture.
 BACKGROUND_TYPES = {"statement", "icon", "list", "compare", "number", "percent", "bars"}
 BACKGROUND_SIZE = "576x1024"  # behind text and dimmed: a quarter of the pixels, drawn about three times as fast
 
@@ -303,13 +315,66 @@ def write_script(prompt: str, data: StoryboardInput, task_id: str, *, ending: st
 
 
 def _voice(root: Path, cfg: dict) -> tuple[str, float]:
-    """(voice, rate). Journal videos: a lighter voice, a little faster."""
-    if _lang(root) == "en":  # English version for TikTok
-        return str(cfg.get("english_voice_name") or "en-US-AndrewNeural-Male"), float(cfg.get("english_voice_rate", 1.0))
+    """(voice, rate). Journal videos: a lighter voice, a little faster (2026-10-26)."""
+    if _lang(root) == "en":  # English version for TikTok (2026-10-28)
+        male = (str(cfg.get("english_voice_name") or "en-US-AndrewNeural-Male"), float(cfg.get("english_voice_rate", 1.0)))
+        if not cfg.get("journal_voice_ab"):
+            return male
+        # the same side as its Chinese video, so TikTok alternates too (2026-11-24)
+        side = "male"
+        try:
+            chinese = root.parent / (root / "english_of.txt").read_text("utf-8").strip()
+            side = json.loads((chinese / "voice_pick.json").read_text("utf-8"))["side"]
+        except (OSError, ValueError, KeyError):
+            pass
+        if side == "female":
+            return str(cfg.get("english_female_voice_name") or "en-US-AvaMultilingualNeural-Female"), float(cfg.get("english_female_voice_rate", 1.08))
+        return male
     if _journal(root) is not None:
-        return str(cfg.get("journal_voice_name") or "zh-CN-YunxiNeural-Male"), float(cfg.get("journal_voice_rate", 1.1))
+        pick = _journal_voice(root, cfg)
+        return pick["name"], pick["rate"]
     name = str(cfg.get("voice_name") or config.ui.get("voice_name") or "zh-CN-YunjianNeural-Male")
     return name, float(cfg.get("voice_rate", 1.0))
+
+
+def _journal_voice(root: Path, cfg: dict) -> dict:
+    """{name, rate, opening, side} of a journal video. With journal_voice_ab the female (journal_voice_*) and the male
+    (journal_male_voice_*) voice take turns, one video each, to see which draws more (2026-11-22).
+    The pick is kept in the task (voice_pick.json), so a re-voice
+    keeps it."""
+    female = {"side": "female", "name": str(cfg.get("journal_voice_name") or "zh-CN-YunxiNeural-Male"),
+              "rate": float(cfg.get("journal_voice_rate", 1.1)), "opening": cfg.get("journal_opening_rate")}
+    if not cfg.get("journal_voice_ab"):
+        return female
+    male = {"side": "male", "name": str(cfg.get("journal_male_voice_name") or "zh-CN-YunxiNeural-Male"),
+            "rate": float(cfg.get("journal_male_voice_rate", 1.0)), "opening": cfg.get("journal_male_opening_rate")}
+    kept = root / "voice_pick.json"
+    voices = [str(v) for v in cfg.get("journal_female_voices") or [] if str(v).strip()]
+    try:
+        pick = json.loads(kept.read_text("utf-8"))
+        side = pick["side"]
+    except (OSError, ValueError, KeyError):
+        turn = Path(utils.storage_dir("journal", create=True)) / "voice_ab.json"
+        try:
+            state = json.loads(turn.read_text("utf-8"))
+        except (OSError, ValueError):
+            state = {}
+        side = state.get("next", "male")
+        pick = {"side": side}
+        if side == "female" and voices:  # the female voices take turns too (2026-11-29)
+            index = int(state.get("female_next", 0)) % len(voices)
+            pick["name"] = voices[index]
+            state["female_next"] = (index + 1) % len(voices)
+        state["next"] = "female" if side == "male" else "male"
+        turn.write_text(json.dumps(state), "utf-8")
+        kept.write_text(json.dumps(pick), "utf-8")
+    if side == "male":
+        return male
+    name = pick.get("name") or female["name"]
+    own = (cfg.get("journal_voice_rates") or {}).get(name)  # a voice's own pace: Emma reads 8% slower than Ava (2026-11-29)
+    if own:
+        return {**female, "name": name, "rate": float(own[0]), "opening": float(own[1]) if len(own) > 1 else female["opening"]}
+    return {**female, "name": name}
 
 
 def _figures_of(voiceover: dict) -> list:
@@ -335,7 +400,7 @@ def _discussion(root: Path | None, task_id: str, data: StoryboardInput, voiceove
 
 
 def polish_script(task_id: str, data: StoryboardInput, voiceover: dict, cfg: dict, root: Path | None = None) -> dict:
-    """Make the script read fluently, by a real discussion between models rather than a one-way pass.
+    """2026-10-26/27: the sentences must read smoothly, and the models must really discuss the script.
     GPT and Claude discuss the script (script_review.discuss: can an ordinary viewer follow
     it, opening first); without a Codex login the local model polishes it alone. The paid
     DeepSeek polish runs only with polish_with_api. A pass is kept only if every figure is
@@ -356,7 +421,7 @@ def polish_script(task_id: str, data: StoryboardInput, voiceover: dict, cfg: dic
                                                                 ending=ending_of(v))))
     if cfg.get("gpt_script_review", True) and script_review.available():
         passes.append(("discussion", discussion))
-    elif local_llm.available():  # the free model on this machine (user: no paid API calls for polishing)
+    elif local_llm.available():  # the free model on this machine (no paid API calls for polishing)
         passes.append(("local", lambda v: local_llm.chat_json(build_polish_prompt(v))))
     current, applied = dict(voiceover), []
     for name, ask in passes:
@@ -404,13 +469,13 @@ def _spoken_seconds(root: Path, text: str, cfg: dict) -> float:
 
 def fit_length(
     root: Path, task_id: str, data: StoryboardInput, voiceover: dict, cfg: dict, *, rules: str = STANCE_RULE,
-    max_ratio: float | None = None,
+    max_ratio: float | None = None, min_ratio: float | None = None,
 ) -> dict:
     """Speak the script; if it runs well short of or past the target, ask for a rewrite
     (same facts, same opening and ending) and keep whichever is closer. A rewrite still
     outside the range gets a second try (a 60 s journal video came out at 80 s, 2026-10-27)."""
     target = data.target_duration
-    low = float(cfg.get("length_min_ratio", 0.85)) * target
+    low = float(cfg.get("length_min_ratio", 0.85) if min_ratio is None else min_ratio) * target
     high = float(max_ratio or cfg.get("length_max_ratio", 1.35)) * target
     measured = _spoken_seconds(root, voiceover["full_voiceover"], cfg)
     for _ in range(2):
@@ -478,9 +543,13 @@ def _soft_cut(text: str, cut: int) -> int:
     return cut
 
 
+LATIN_WORD = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ'’.-]*")  # "Frostegård" was cut "Fros|tegård" (2026-11-28)
+
+
 def _safe_cut(text: str, cut: int) -> int:
-    """Move a cut out of a figure ("6.98亿") or a quoted name (《期刊》) so neither splits across two captions."""
-    for match in [*FIGURE.finditer(text), *QUOTED.finditer(text)]:
+    """Move a cut out of a figure ("6.98亿"), a quoted name (《期刊》) or a Latin word (a researcher's name) so none
+    splits across two captions."""
+    for match in [*FIGURE.finditer(text), *QUOTED.finditer(text), *LATIN_WORD.finditer(text)]:
         if match.start() < cut < match.end():
             return match.start() if match.start() >= 4 else match.end()
     return cut
@@ -522,7 +591,7 @@ CAPTION_MAX = 16
 
 
 def _llm_captions(scenes: list[dict], task_id: str) -> dict[int, list[str]]:
-    """Captions split where the sense pauses, by the LLM, because the rule above
+    """Captions split where the sense pauses, by the LLM (2026-11-12): the rule above
     cuts by length and broke "发表｜在《人际关系》" and left "量出来" on its own. A scene is taken only when its
     captions are the scene's own characters in order and none is too long; the rest fall back to the rule."""
     listing = "\n".join(f"{scene['scene_id']}. {scene['voice_text']}" for scene in scenes if scene.get("voice_text"))
@@ -538,14 +607,15 @@ def _llm_captions(scenes: list[dict], task_id: str) -> dict[int, list[str]]:
             continue
         lines = [line.strip() for line in lines if _spoken(line)]
         same = "".join(_spoken(line) for line in lines) == _spoken(scene["voice_text"])
-        if same and lines and all(len(_spoken(line)) <= CAPTION_MAX for line in lines):
+        split_word = any(re.search(r"[A-Za-zÀ-ÿ]$", a) and re.match(r"[A-Za-zÀ-ÿ]", b) for a, b in zip(lines, lines[1:]))
+        if same and lines and not split_word and all(len(_spoken(line)) <= CAPTION_MAX for line in lines):
             good[scene["scene_id"]] = [line.rstrip("，。！？、；：,.!?;:") for line in lines]
         else:
             logger.warning(f"caption split of scene {scene['scene_id']} not usable, using the rule: {lines}")
     return good
 
 
-def _caption_chunks_en(text: str, limit: int = 26) -> list[str]:
+def _caption_chunks_en(text: str, limit: int = 20) -> list[str]:  # 26 ran under the phone's buttons (2026-12-02)
     """English captions: whole words, at most ``limit`` characters, a new caption after a
     sentence ends (14 characters, as for Chinese, would leave two or three words a line)."""
     chunks: list[str] = []
@@ -591,10 +661,12 @@ def _char_times(sub_maker, seconds: float, expected: int) -> list[tuple[float, f
     return times
 
 
-REWORD_PROMPT = """下面是一段中文短视频配音稿，和其中几处配音引擎怎么都读不顺的地方（它把不该连的字连在一起读了）。
-请把每一处换一个顺口的说法，让它不可能被读错：例如“喝含咖啡因的咖啡”改成“喝带咖啡因的咖啡”，“大脑里管动力”改成“大脑里负责动力”，“研究却说”改成“研究却认为”。
-要求：意思完全不变；数字、人名、期刊名一个都不能动；只改这一小处，改后的字数和原来相差不超过 4 个字；不要加解释。
-只返回 JSON 对象，键是原文里的那一小段（必须和配音稿里的写法一字不差），值是改写后的说法。
+REWORD_PROMPT = """下面是一段中文短视频配音稿，和其中几处配音引擎怎么都读不顺的地方（把不该连的字连在一起读了，或者在一个词中间停顿了）。
+请把每一处换一个顺口的说法，让它不可能被读错：例如“喝含咖啡因的咖啡”改成“喝带咖啡因的咖啡”，“大脑里管动力”改成“大脑里负责动力”，
+“能猜对它是什么心情”改成“能猜出它是什么心情”。
+要求：意思完全不变；数字、人名、期刊名一个都不能动；只改这一小处，改后的字数和原来相差不超过 4 个字；必须是通顺的口语、不能是病句；不要加解释。
+每一处给 3 种不同的说法，最稳妥的放前面（每种都会实际交给配音引擎试读，用第一个读对的）。
+只返回 JSON 对象，键是原文里的那一小段（必须和配音稿里的写法一字不差），值是 3 种说法组成的数组。
 
 读不顺的地方：
 {problems}
@@ -613,9 +685,11 @@ def _swap_text(value, old: str, new: str):
     return value
 
 
-def _reword(plan: dict, problems: list[dict], task_id: str) -> dict[str, str]:
+def _reword(plan: dict, problems: list[dict], task_id: str, trial=None) -> dict[str, str]:
     """{phrase in the script: another way to say it} for the lines the voice cannot read right; only changes
-    that keep every figure, stay within four characters of the old length and are really in the script."""
+    that keep every figure, stay within four characters of the old length and are really in the script.
+    ``trial(text)`` voices a text and returns the TTS result: then each wording is tried on the voice and the
+    first one the rules find no problem in is taken (2026-11-20: one untried rewording was not enough)."""
     script = plan["full_voiceover"]
     listing = "\n".join(f"- “{p.get('phrase')}”（读成了 {p.get('wrong')}，应该是 {p.get('right')}）" for p in problems)
     try:
@@ -624,13 +698,35 @@ def _reword(plan: dict, problems: list[dict], task_id: str) -> dict[str, str]:
         logger.warning(f"rewording skipped: {exc}")
         return {}
     good = {}
-    for before, after in (answer.items() if isinstance(answer, dict) else []):
-        before, after = str(before).strip(), str(after).strip()
-        if (before and after and before != after and before in script and abs(len(after) - len(before)) <= 4
-                and re.findall(r"\d+(?:\.\d+)?", before) == re.findall(r"\d+(?:\.\d+)?", after)):
-            good[before] = after
-        else:
-            logger.warning(f"rewording not usable: {before!r} -> {after!r}")
+    for before, options in (answer.items() if isinstance(answer, dict) else []):
+        before = str(before).strip()
+        usable = []
+        for after in options if isinstance(options, list) else [options]:
+            after = str(after).strip()
+            if (before and after and before != after and before in script and abs(len(after) - len(before)) <= 4
+                    and re.findall(r"\d+(?:\.\d+)?", before) == re.findall(r"\d+(?:\.\d+)?", after)):
+                usable.append(after)
+            else:
+                logger.warning(f"rewording not usable: {before!r} -> {after!r}")
+        chosen = None
+        for after in usable:
+            if trial is None:
+                chosen = after
+                break
+            text = script.replace(before, after)
+            try:
+                found = pronounce.rule_problems(text, trial(text))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(f"rewording {after!r} not tried on the voice: {exc}")
+                continue
+            near = [f for f in found if f["phrase"] in after or after in f["phrase"]
+                    or any(f["phrase"][k:k + 2] in after for k in range(len(f["phrase"]) - 1))]
+            if not near:
+                chosen = after
+                break
+            logger.info(f"rewording {after!r} still read wrong: {[f['wrong'] for f in near]}")
+        if chosen:
+            good[before] = chosen
     return good
 
 
@@ -666,8 +762,8 @@ FINAL_REVIEW_PROMPT = """你是短视频的配音导演兼审片人。下面这�
 
 
 def final_review(root: Path, plan: dict, spoken_words: list[str]) -> dict:
-    """The last look before a Chinese video is rendered and posted, by GPT (a second
-    model reads the script before it goes out); Claude takes over when GPT cannot be reached. Returns the review with "fixes" already
+    """The last look before a Chinese video is rendered and posted, by GPT (2026-11-13);
+    Claude takes over when GPT cannot be reached. Returns the review with "fixes" already
     narrowed to those that are safe to apply (really in the script, figures unchanged, about as long)."""
     script = plan["full_voiceover"]
     prompt = FINAL_REVIEW_PROMPT.format(title=plan.get("title", ""), description=plan.get("description", ""), script=script,
@@ -690,32 +786,66 @@ def final_review(root: Path, plan: dict, spoken_words: list[str]) -> dict:
             "notes": [str(n) for n in answer.get("notes") or []]}
 
 
-PAUSE_KEEP = 0.22   # seconds of a pause that stay as they are
-PAUSE_SHARE = 0.35  # of what a pause has beyond that, this share stays (0.46 s -> 0.30 s, 0.84 s -> 0.44 s)
+PAUSE_KEEP = 0.18   # seconds of a pause at a full stop that stay as they are (Yunyang still left 0.32 s at 0.20+30%, 2026-11-29)
+PAUSE_SHARE = 0.20  # of what a full stop's pause has beyond that, this share stays
+# a comma is a breath, not a stop (2026-11-29, at 1.3x the pauses sounded very unnatural - every comma and full stop
+# had been left at the same 0.25 s, 19 of them in 46 s)
+COMMA_KEEP = 0.10
+COMMA_SHARE = 0.20
 SILENCE = re.compile(r"silence_(start|end): (-?[0-9.]+)")
 
 
 PAUSE_INSIDE = 0.05  # what is left of a pause the voice makes where the script has no punctuation
 
 
-def _tighten_pauses(audio: Path, stops: list[float] | None = None) -> list[tuple[float, float]]:
-    """Shorten the voice's pauses in place (the pauses were too long): the TTS voice left 0.45 s
+OPENING_COMMA_KEEP = 0.3  # s, the beat at the comma of the opening claim (0.3 since 2026-12-27; 0.4 since 12-18)
+
+
+def _tighten_pauses(audio: Path, stops: list | None = None, breath: list[tuple[float, float]] | None = None,
+                    keeps: tuple[float, float] | None = None, hook_stay: float = 0.0) -> list[tuple[float, float]]:
+    """Shorten the voice's pauses in place (2026-11-12): the TTS voice left 0.45 s
     at a comma and up to 0.85 s at a full stop, over a third of a video's length was silence. Every pause keeps
     its first PAUSE_KEEP seconds and PAUSE_SHARE of the rest, so a full stop is still longer than a comma.
     ``stops``: the moments the script has a comma or a full stop. A pause that is at none of them is one the
-    voice made up in the middle of a clause ("孩子都长大 / 搬出去住了", which sounds unnatural): it is
+    voice made up in the middle of a clause ("孩子都长大 / 搬出去住了", 2026-11-14): it is
     cut down to PAUSE_INSIDE. Without stops every pause is treated as punctuation.
+    ``keeps``: (full stop, comma) seconds kept for this voice instead of PAUSE_KEEP / COMMA_KEEP (journal_voice_pauses).
+    ``hook_stay``: the pause right after the opening claim (the first ``breath``) keeps at least this long - a beat
+    after the hook (2026-12-02).
     Returns the (start, end) stretches that were cut out, for moving the word timings; [] when nothing was done."""
     ffmpeg = utils.get_ffmpeg_binary()
+    full_keep, comma_keep = keeps or (PAUSE_KEEP, COMMA_KEEP)
+    shortest = min(0.12, comma_keep + 0.03)  # a pause shorter than this is the voice's own rhythm
     try:
-        found = subprocess.run([ffmpeg, "-hide_banner", "-i", str(audio), "-af", "silencedetect=noise=-35dB:d=0.12", "-f", "null", "-"],
-                               capture_output=True, text=True, timeout=300).stderr
+        # ``breath``: stretches said in one breath (the opening claim): even a short pause the voice makes there is cut
+        # 0.06 s always: Ava left ~17 breaks of 0.08-0.12 s inside clauses in a 28 s voice ("没有 / 一项", "地位 / 高"), under
+        # the old 0.12 s floor, so they all stayed (2026-12-10: too many breaks made it choppy, the number of breaks, not their length)
+        found = subprocess.run([ffmpeg, "-hide_banner", "-i", str(audio), "-af", "silencedetect=noise=-35dB:d=0.06",
+                                "-f", "null", "-"], capture_output=True, text=True, timeout=300).stderr
         marks = [(kind, float(value)) for kind, value in SILENCE.findall(found)]
         cuts = []
         for (kind, start), (kind2, end) in zip(marks, marks[1:]):
-            inside = stops is not None and not any(start - 0.2 <= stop <= end + 0.2 for stop in stops)
-            if kind == "start" and kind2 == "end" and start > 0.05 and end - start > (PAUSE_INSIDE if inside else PAUSE_KEEP) + 0.03:  # not the lead-in
-                stay = PAUSE_INSIDE if inside else PAUSE_KEEP + (end - start - PAUSE_KEEP) * PAUSE_SHARE
+            if kind == "start" and kind2 == "end" and breath and any(a - 0.05 <= start and end <= b + 0.05 for a, b in breath):
+                at_comma = any(isinstance(stop, tuple) and not stop[1] and start - 0.2 <= stop[0] <= end + 0.2 for stop in stops or [])
+                if at_comma:  # the claim's own comma gets a short beat (2026-12-18: the
+                    stay = min(end - start, OPENING_COMMA_KEEP)  # two-clause title read in one breath)
+                    if end - start - stay > 0.03:
+                        cuts.append((round(start + stay / 2, 3), round(end - stay / 2, 3)))
+                elif start > 0.05 and end - start > 0.06:  # inside the claim: about 30 ms of the pause stays
+                    cuts.append((round(start + 0.015, 3), round(end - 0.015, 3)))
+                continue
+            near = [stop for stop in stops or [] if start - 0.2 <= (stop[0] if isinstance(stop, tuple) else stop) <= end + 0.2]
+            inside = stops is not None and not near
+            if kind == "start" and kind2 == "end" and end - start < shortest and not inside:
+                continue  # short pauses at punctuation are the voice's own rhythm; inside a clause they go (see above)
+            strong = stops is None or any(not isinstance(stop, tuple) or stop[1] for stop in near)  # (moment, full stop?)
+            keep, share = (PAUSE_INSIDE, 0.0) if inside else (full_keep, PAUSE_SHARE) if strong else (comma_keep, COMMA_SHARE)
+            if kind == "start" and kind2 == "end" and start > 0.05 and end - start > keep + 0.03:  # not the lead-in
+                stay = keep + (end - start - keep) * share
+                if hook_stay and breath and breath[0][1] - 0.1 <= start <= breath[0][1] + 0.4:
+                    stay = max(stay, min(end - start, hook_stay))
+                    if stay >= end - start - 0.03:
+                        continue  # the whole pause stays
                 edge = stay / 2  # keep the same quiet on both sides of the cut
                 cuts.append((round(start + edge, 3), round(end - edge, 3)))
         if not cuts:
@@ -747,6 +877,93 @@ def _after_cuts(t: float, cuts: list[tuple[float, float]]) -> float:
     return t - gone
 
 
+def _spoken_dates(plan: dict, today=None) -> dict:
+    """“2026年11月” said as “今年11月” (“去年…” for last year) in a Chinese script: read as digits the voice breaks
+    after the year (2026-11-21). Voice-over, shots and captions change together;
+    the paper badge still shows the full date."""
+    import datetime
+
+    year = (today or datetime.date.today()).year
+    names = {year: "今年", year - 1: "去年"}
+
+    today_ = today or datetime.date.today()
+
+    def say(match: re.Match) -> str:
+        return names.get(int(match.group(1)), match.group(1) + "年")
+
+    def ahead(match: re.Match) -> str:  # an issue dated after this month ("今年12月" in November reads as an error, 2026-11-21)
+        return "最近" if int(match.group(1)) == year and int(match.group(2)) > today_.month else match.group(0)
+
+    def spoken(text: str) -> str:
+        text = re.sub(r"(20\d\d)年(\d{1,2})月", ahead, text)
+        return re.sub(r"(20\d\d)年(?=\d{1,2}月)", say, text)
+
+    changed = dict(plan)
+    changed["full_voiceover"] = spoken(str(plan.get("full_voiceover") or ""))
+    changed["scenes"] = [{**scene, **{k: spoken(str(scene.get(k) or "")) for k in ("voice_text", "headline", "text") if scene.get(k)}}
+                         for scene in plan.get("scenes") or []]
+    return changed
+
+
+def _keep_highlight(highlight: str, headline: str) -> str:
+    """The red words after the claim was reworded: the longest part of the old ones still in the new claim (at least two
+    characters), else "" (the red had quietly gone from two title cards, audit 2026-12-04)."""
+    if not highlight or highlight in headline:
+        return highlight
+    for size in range(len(highlight) - 1, 1, -1):
+        for start in range(len(highlight) - size + 1):
+            part = highlight[start:start + size]
+            if part in headline and not re.search(r"[，,。]", part):
+                return part
+    return ""
+
+
+def _sync_claim_cards(plan: dict) -> bool:
+    """The academic title cards show the claim the voice says: after a rewording of the voice (GPT's fix matched the
+    comma-less voice text, not the card's "想开心，别光顾着…", so card and voice differed, 2026-11-30) the card's text is
+    the voice's again, with its comma where it was. True when something changed."""
+    changed = False
+    scenes = plan.get("scenes") or []
+    for k, scene in enumerate(scenes):
+        if not (scene.get("data") or {}).get("academic") or not scene.get("headline"):
+            continue
+        # the claim is the shot's first sentence: the shot may say the next lines too ("…轻信。看似相反？其实…"), and the
+        # whole of it became the title card, the title and the cover (2026-12-03); the closing card's claim is its last
+        # sentence ("当然，这只是相关。<claim>。" would have put the caveat on the card, audit 2026-12-04)
+        parts = [x.strip() for x in re.split(r"[。！？!?]", scene["voice_text"].strip()) if x.strip()] or [""]
+        said = parts[-1] if k == len(scenes) - 1 and k > 0 else parts[0]
+        head = scene["headline"]
+        if re.sub(r"[，,、]", "", head) == re.sub(r"[，,、]", "", said):
+            continue
+        # the comma goes where the words around it are the same: the voice's own comma first, else the card's comma
+        # only when the words before it (or after it) were kept. Carried over by its position alone it cut the new
+        # words "陌生人对视时间长，大脑也会同步" into "陌生人对视时间，长大脑也会同步" (title and cover on Douyin, 2026-12-02)
+        bare = re.sub(r"[，,、]", "", said)
+        cut = head.find("，")
+        left = re.sub(r"[，,、]", "", head[:cut]) if cut > 0 else ""
+        right = re.sub(r"[，,、]", "", head[cut + 1:]) if cut > 0 else ""
+        if "，" in said or "," in said:
+            scene["headline"] = said.replace(",", "，")
+        elif left and bare.startswith(left) and len(left) < len(bare) - 1:
+            scene["headline"] = bare[:len(left)] + "，" + bare[len(left):]
+        elif right and bare.endswith(right) and len(right) < len(bare) - 1:
+            scene["headline"] = bare[:len(bare) - len(right)] + "，" + right
+        else:
+            scene["headline"] = bare
+        changed = True
+    for scene in scenes:  # the red words follow the claim's new wording
+        data = scene.get("data") or {}
+        if data.get("academic") and scene.get("headline") and data.get("highlight"):
+            kept = _keep_highlight(str(data["highlight"]), str(scene["headline"]))
+            if kept != data["highlight"]:
+                data["highlight"] = kept
+                changed = True
+    if changed and plan.get("scenes"):
+        plan["title"] = plan["scenes"][0]["headline"].replace("，", "，")
+        plan["cover_text"] = plan["title"][:20]
+    return changed
+
+
 def synthesize_voice(root: Path, plan: dict, cfg: dict) -> dict:
     """The whole voiceover in one TTS call, so it flows with the voice's own natural
     pauses; scene cuts and captions follow the word timings the TTS reports."""
@@ -756,14 +973,98 @@ def synthesize_voice(root: Path, plan: dict, cfg: dict) -> dict:
     voice_name, rate = _voice(root, cfg)
     audio = root / "public" / "voice.mp3"
     english = _lang(root) == "en"
+    if not english:
+        dated = _spoken_dates(plan)
+        if dated != plan:
+            plan.update(dated)
+            _write(root / "plan.json", plan)
+    if not english and _journal(root) is not None:
+        # "N个国家" of a list with Hong Kong or Taiwan in it is "N个国家和地区" before it is voiced, whatever the script
+        # prompt was told (douyin.territory_problems; 2026-12-13)
+        from app.services import douyin
+
+        worded = douyin.territory_reworded(plan, bool(douyin.paper_territories(root)))
+        if worded != plan:
+            logger.info(f"territory wording put right before voicing: {root.name}")
+            plan.update(worded)
+            _write(root / "plan.json", plan)
+            if (root / "voiceover.json").is_file():
+                _write(root / "voiceover.json", douyin.territory_reworded(_read(root / "voiceover.json"), True))
     de = None if english else pronounce.de_readings(plan["full_voiceover"], root.name)
     if de:
         _write(root / "de_readings.json", de)
 
+    opening_rate = None if english or _journal(root) is None else _journal_voice(root, cfg)["opening"]
+
+    def voiced_once(spoken: str):
+        """One TTS result for the whole text; with journal_opening_rate the opening question is voiced at its own
+        pace and the rest after it (2026-11-21), joined with the word timings."""
+        split = re.match(r"(.+?[？！。?!])(.+)", spoken, re.S)
+        if not opening_rate or float(opening_rate) == rate or not split:
+            return voice.tts(spoken, voice_name, rate, str(audio))
+        import tempfile
+
+        from datetime import timedelta
+
+        from edge_tts.submaker import SubMaker, Subtitle
+
+        with tempfile.TemporaryDirectory() as folder:
+            first, rest = Path(folder) / "first.mp3", Path(folder) / "rest.mp3"
+            # the voice runs straight over the comma of the opening (孩子容易听话，不是好事儿 in one breath,
+            # 2026-12-18): each half voiced on its own, joined with a real pause
+            halves = [h for h in re.split(r"(?<=[，,])", split.group(1)) if h.strip()]
+            a = None
+            if len(halves) == 2:
+                h1, h2, gap = Path(folder) / "h1.mp3", Path(folder) / "h2.mp3", Path(folder) / "gap.mp3"
+                a1 = voice.tts(halves[0], voice_name, float(opening_rate), str(h1))
+                a2 = voice.tts(halves[1], voice_name, float(opening_rate), str(h2)) if a1 is not None else None
+                if a1 is not None and a2 is not None:
+                    pause = float(cfg.get("journal_opening_comma_pause", 0.45))
+                    subprocess.run([utils.get_ffmpeg_binary(), "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+                                    "anullsrc=r=24000:cl=mono", "-t", str(pause), "-c:a", "libmp3lame", "-b:a", "48k",
+                                    str(gap)], check=True, timeout=60)
+                    (Path(folder) / "h.txt").write_text(f"file '{h1}'\nfile '{gap}'\nfile '{h2}'\n", "utf-8")
+                    subprocess.run([utils.get_ffmpeg_binary(), "-y", "-loglevel", "error", "-f", "concat", "-safe", "0",
+                                    "-i", str(Path(folder) / "h.txt"), "-c:a", "libmp3lame", "-b:a", "48k", str(first)],
+                                   check=True, timeout=120)
+                    shift = voice.get_audio_duration(str(h1)) + pause
+                    a = SubMaker()
+                    a.cues = list(a1.cues) + [Subtitle(index=len(a1.cues) + k + 1, start=c.start + timedelta(seconds=shift),
+                                                       end=c.end + timedelta(seconds=shift), content=c.content)
+                                              for k, c in enumerate(a2.cues)]
+            if a is None:
+                a = voice.tts(split.group(1), voice_name, float(opening_rate), str(first))
+            b = voice.tts(split.group(2), voice_name, rate, str(rest)) if a is not None else None
+            if a is None or b is None:
+                return None
+            offset = voice.get_audio_duration(str(first))
+            (Path(folder) / "list.txt").write_text(f"file '{first}'\nfile '{rest}'\n", "utf-8")
+            subprocess.run([utils.get_ffmpeg_binary(), "-y", "-loglevel", "error", "-f", "concat", "-safe", "0",
+                            "-i", str(Path(folder) / "list.txt"), "-c", "copy", str(audio)], check=True, timeout=120)
+        from datetime import timedelta
+
+        joined = SubMaker()
+        joined.cues = list(a.cues) + [Subtitle(index=len(a.cues) + k + 1, start=c.start + timedelta(seconds=offset),
+                                               end=c.end + timedelta(seconds=offset), content=c.content) for k, c in enumerate(b.cues)]
+        return voice.ensure_legacy_submaker_fields(joined)
+
     def speak(text: str):
-        made = voice.tts(pronounce.voice_de(text, de).translate(VOICE_DROP), voice_name, rate, str(audio))
+        for wait in (60, 180, 300, None):  # the free voice service stalls for minutes at times (2026-11-20 09:01-09:07)
+            made = voiced_once(pronounce.voice_de(text, de).translate(VOICE_DROP))
+            if made is not None:
+                return made
+            if wait is None:
+                raise SceneRenderError("TTS failed", stage="voice", retryable=True)
+            logger.warning(f"voice-over failed, trying again in {wait} s")
+            time.sleep(wait)
+
+    def trial(text: str):  # a wording tried on the voice before it is used (_reword); the real voice-over is left alone
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as folder:
+            made = voice.tts(text.translate(VOICE_DROP), voice_name, rate, str(Path(folder) / "trial.mp3"))
         if made is None:
-            raise SceneRenderError("TTS failed", stage="voice", retryable=True)
+            raise RuntimeError("TTS failed")
         return made
 
     if english:  # no Chinese polyphones to check
@@ -780,10 +1081,10 @@ def synthesize_voice(root: Path, plan: dict, cfg: dict) -> dict:
         script = plan["full_voiceover"]
         (sub_maker, swapped, misread), split = voiced(script)
         if split.get("left"):
-            # The voice still joins words wrongly there and a break did not help: say it another way (user,
-            # 2026-11-12, about a video sent out with such a line: "断句极其错误"). The plan itself changes:
+            # The voice still joins words wrongly there and a break did not help: say it another way
+            # (2026-11-12, after a video went out with such a line). The plan itself changes:
             # voice-over, the shots' voice text and what is written on screen.
-            changes = _reword(plan, split["left"], root.name)
+            changes = _reword(plan, split["left"], root.name, trial)
             if changes:
                 for before, after in changes.items():
                     plan.update(_swap_text(plan, before, after))
@@ -803,7 +1104,7 @@ def synthesize_voice(root: Path, plan: dict, cfg: dict) -> dict:
                 de = pronounce.de_readings(script, root.name)
                 (sub_maker, swapped, misread), again = voiced(script)
                 if again.get("left"):
-                    changes = _reword(plan, again["left"], root.name)
+                    changes = _reword(plan, again["left"], root.name, trial)
                     if changes:
                         for before, after in changes.items():
                             plan.update(_swap_text(plan, before, after))
@@ -812,6 +1113,8 @@ def synthesize_voice(root: Path, plan: dict, cfg: dict) -> dict:
                         de = pronounce.de_readings(script, root.name)
                         (sub_maker, swapped, misread), again = voiced(script)
                 split = {**again, "after_final_review": True, "before": split}
+                if _sync_claim_cards(plan):
+                    _write(root / "plan.json", plan)
             _write(root / "gpt_review.json", review)
         _write(root / "split_check.json", split)
         _write(root / "pronounce.json", pronounce.report(script, swapped))
@@ -824,16 +1127,31 @@ def synthesize_voice(root: Path, plan: dict, cfg: dict) -> dict:
     cuts = []
     if not english and cfg.get("tighten_pauses", True):
         # when each comma and full stop of the script is said: the end of the character before it
-        marks, said = [], 0
+        marks, said, breath = [], 0, []
+        ends = (plan["scenes"][0]["scene_id"], plan["scenes"][-1]["scene_id"])
         for scene in plan["scenes"]:
+            claim = scene["scene_id"] in ends  # the opening line (and its repeat at the end) said in one breath: its comma
+            first_char = said                 # is no stop, the pause there is cut (2026-11-29)
             for ch in scene["voice_text"]:
                 if _spoken(ch):
                     said += 1
-                elif said and ch.strip():
-                    marks.append(times[min(len(times) - 1, round((said - 1) * len(times) / max(1, expected)))][1])
+                elif claim and ch not in "。！？!?，,":
+                    continue
+                elif claim and ch in "，,":  # the claim's comma: a short beat there (_tighten_pauses, OPENING_COMMA_KEEP)
+                    marks.append((times[min(len(times) - 1, round((said - 1) * len(times) / max(1, expected)))][1], False))
+                elif said and ch.strip() and ch != "\u200b":  # a zero-width break (split fix) is no punctuation
+                    marks.append((times[min(len(times) - 1, round((said - 1) * len(times) / max(1, expected)))][1], ch in "。！？!?；;…"))
+            if claim and said > first_char:  # the claim's own first and last sentence, from its first word to its full stop
+                at = lambda k: times[min(len(times) - 1, round(k * len(times) / max(1, expected)))]  # noqa: E731
+                body = re.split(r"[。！？!?]", scene["voice_text"])[0]
+                breath.append((at(first_char)[0], at(first_char + max(1, len(_spoken(body))) - 1)[1]))
             if said:  # a new shot starts a new sentence
-                marks.append(times[min(len(times) - 1, round((said - 1) * len(times) / max(1, expected)))][1])
-        cuts = _tighten_pauses(audio, marks)
+                marks.append((times[min(len(times) - 1, round((said - 1) * len(times) / max(1, expected)))][1], True))
+        # shorter pauses for a fast voice (2026-12-02, Ava at 1.3x paused too long -
+        # 0.21 s at each full stop, 0.13 s at each comma, 27 pauses in 36 s)
+        keeps = (cfg.get("journal_voice_pauses") or {}).get(voice_name)
+        cuts = _tighten_pauses(audio, marks, breath, tuple(float(x) for x in keeps) if keeps else None,
+                               float(cfg.get("journal_hook_pause", 0.25)) if _journal(root) is not None else 0.0)
     seconds = voice.get_audio_duration(str(audio))
     if seconds <= 0:
         raise SceneRenderError("voice audio is empty", stage="voice", retryable=True)
@@ -889,6 +1207,8 @@ def generate_pictures(root: Path, plan: dict, data: StoryboardInput, cfg: dict) 
     openly licensed photo instead when one is found."""
     journal = _journal(root) is not None
     def pictured(s: dict) -> bool:  # full-screen pictures; in a journal video also the hook's and the backgrounds
+        if _clip(root, s["scene_id"]):  # an animated shot (voxel_shots) has its own moving picture
+            return False
         if s["type"] in PICTURE_TYPES:
             return bool(s["sd_prompt"] or s.get("photo_query"))
         hook = s["type"] == "paper" and (s.get("data") or {}).get("mode") == "hook"
@@ -934,6 +1254,64 @@ def _background_picture(cfg: dict, prompt: str, target: Path, aspect_ratio: str)
 
 
 # ---------------------------------------------------------------------- render
+
+
+def author_photos(root: Path, paper: dict | None = None) -> None:
+    """The authors' photos for the first page and the cover (app/services/authors.py) into public/; none found: none
+    shown. Called by run_order and by scripts/revoice.py (which skipped it: no photo in re-voiced videos, 2026-11-28)."""
+    paper = paper if paper is not None else _journal(root)
+    if not paper or paper.get("kind") == "ainews":  # English too: the academic title card shows the author (2026-11-28)
+        return
+    try:
+        from app.services import authors
+
+        found = authors.find(root)
+        if not found and (root / "authors" / "authors.json").is_file() and not (root / "authors" / "authors.strict.json").is_file():
+            # once per task: it was run again at every re-voice (audit 2026-12-05)
+            # none that is surely the author: the likeliest one rather than an empty card (2026-12-04: an
+            # uncertain photo is acceptable); a different given name is still turned down
+            shutil.move(str(root / "authors" / "authors.json"), str(root / "authors" / "authors.strict.json"))
+            found = authors.find(root, lenient=True)
+            if not found:
+                logger.info("author photos: none, strict or lenient")
+        for i, person in enumerate(found):
+            shutil.copy(root / "authors" / person["photo"], root / "public" / f"author_{i}.jpg")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f"author photos skipped: {type(exc).__name__}: {exc}")
+
+
+def _authors_shown(root: Path) -> list[dict]:
+    """[{image, name, place}] of the authors whose photo passed authors.find()'s checks, for the first page."""
+    try:
+        people = json.loads((root / "authors" / "authors.json").read_text("utf-8"))
+    except (OSError, ValueError):
+        return []
+    # the same list author_photos() numbered its files from (authors.find: a photo whose file is there): a missing file
+    # shifted the numbers and put one author's name under another's face (audit 2026-12-04)
+    shown = [p for p in people if p.get("photo") and (root / "authors" / p["photo"]).is_file()]
+
+    def short(name: str) -> str:  # the box is ~18 letters wide: middle names left out of a long name ("Daniel Mills")
+        name = name.replace("’", "'")  # the curly apostrophe drew as "O’ Dea" (2026-11-29)
+        words = name.split()
+        parts = words[:1] + [w for w in words[1:-1] if not re.fullmatch(r"[A-Z]\.?", w)] + words[-1:] if len(words) > 1 else words  # no middle initials
+        return " ".join(parts if len(" ".join(parts)) <= 18 or len(parts) < 3 else [parts[0], parts[-1]])
+
+    def place(name: str) -> str:  # one line under the photo (2026-11-21: "United States Department of…" was cut)
+        for long, brief in (("United States", "US"), ("Department", "Dept."), ("University", "Univ."), ("Institute", "Inst."),
+                            ("National", "Nat."), ("Hospital", "Hosp."), ("Research", "Res."), ("Center", "Ctr."), ("Centre", "Ctr.")):
+            if len(name) <= 26:
+                break
+            name = name.replace(long, brief)
+        return name
+
+    return [{"image": f"author_{i}.jpg", "name": short(p["name"]), "place": place(p["institution"])} for i, p in enumerate(shown)
+            if (root / "public" / f"author_{i}.jpg").is_file()]
+
+
+def _clip(root: Path, scene_id: int) -> str | None:
+    """The block-figure animation clip of a shot (voxel_shots), if one was rendered."""
+    path = root / "public" / f"voxel_{scene_id:03d}.mp4"
+    return path.name if path.is_file() and path.stat().st_size > 20_000 else None
 
 
 def _picture(root: Path, scene_id: int | None) -> str | None:
@@ -982,11 +1360,15 @@ def _paper_card(paper: dict, lang: str = "zh") -> dict:
     if lang == "en":
         month = datetime.strptime(match.group(0), "%Y-%m").strftime("%b %Y") if match else date
         return {"journal": paper.get("journal", ""), "journal_en": "", "date": f"Published {month}", "label": ""}
+    if paper.get("kind") == "ainews":  # a news page: the source as it is called, "发布" (ai_news.py)
+        day = re.match(r"(\d{4})-(\d{2})-(\d{2})", date)
+        return {"journal": paper.get("source", ""), "journal_en": "",
+                "date": f"{int(day.group(2))}月{int(day.group(3))}日发布" if day else date, "label": ""}
     return {
         "journal": f"《{paper['journal_zh']}》" if paper.get("journal_zh") else paper.get("journal", ""),
         "journal_en": paper.get("journal", "") if paper.get("journal_zh") else "",
         "date": f"{match.group(1)}年{int(match.group(2))}月发表" if match else date,
-        "label": "",  # no "论文摘要页（据官方数据库排版）" / "论文首页" caption under the page
+        "label": "",  # 2026-10-28: no "论文摘要页（据官方数据库排版）" / "论文首页" caption under the page
     }
 
 
@@ -1004,13 +1386,25 @@ def render(root: Path, plan: dict, timing: dict, task_id: str, cfg: dict) -> Pat
         # the voice-over names the journal in book-title marks
         named = re.search(r"《([^》]{2,24})》", plan.get("full_voiceover") or "")
         paper = {**paper, "journal_zh": named.group(1)} if named else paper
-    journal_bgm = _journal_bgm(cfg)[0] if paper else None  # one fixed track for journal videos
-    if journal_bgm == "none":  # "none": journal videos without music
+    journal_bgm = _journal_bgm(cfg, root)[0] if paper else None  # one fixed track for journal videos (2026-10-29)
+    picked = (_bgm_choice(root) or {}) if paper else {}
+    if paper and lang != "en" and not picked.get("douyin_music"):
+        # the Chinese videos carry track #44 and its Douyin label, nothing else: a missing pick fell back to config's
+        # Deliberate Thought silently (audit 2026-12-04)
+        raise SceneRenderError("配乐设置读不到（storage/journal/bgm_choice.json），不用别的曲子代替", stage="render", retryable=False)
+    if picked.get("douyin_music") and journal_bgm and journal_bgm != "none":  # the post is labelled with the same song
+        (root / "bgm.json").write_text(json.dumps({"douyin_music": picked["douyin_music"]}, ensure_ascii=False), encoding="utf-8")
+    else:
+        (root / "bgm.json").unlink(missing_ok=True)
+    if journal_bgm == "none":  # 2026-10-31: journal videos without music for now
         bgm = None
     else:
         bgm = Path(utils.root_dir()) / journal_bgm if journal_bgm else workflow._pick_bgm(str(cfg.get("bgm", "random")), task_id)
+    (public / "bgm.mp3").unlink(missing_ok=True)  # never an old track left from an earlier render
     if bgm and bgm.is_file():
         shutil.copy2(bgm, public / "bgm.mp3")
+    elif paper and journal_bgm and journal_bgm != "none":
+        raise SceneRenderError(f"配乐文件不在：{bgm}", stage="render", retryable=False)
     starts = {s["scene_id"]: s for s in timing["scenes"]}
     cover_picture = _picture(root, plan.get("cover_scene"))
     scenes = []
@@ -1018,13 +1412,28 @@ def render(root: Path, plan: dict, timing: dict, task_id: str, cfg: dict) -> Pat
         slot = starts[scene["scene_id"]]
         image = _picture(root, scene["scene_id"]) if scene["type"] in PICTURE_TYPES | BACKGROUND_TYPES else None
         hook_picture = _picture(root, scene["scene_id"]) if scene["type"] == "paper" else None  # pops over the first page
+        is_hook = scene["type"] == "paper" and (scene.get("data") or {}).get("mode") == "hook"
+        clip = _clip(root, scene["scene_id"]) if scene["type"] in PICTURE_TYPES | BACKGROUND_TYPES or is_hook else None
+        if is_hook and clip:  # the opening acted out in 3D after the first page (2026-11-18): no picture over it
+            hook_picture = None
         kind = scene["type"]
-        if kind == "illustration" and not image:
+        if clip and kind in ("statement", "icon", "illustration"):
+            # the figures act the sentence out: the animation fills the screen under a short headline, no word card
+            kind, image = "illustration", None
+        if kind == "illustration" and not image and not clip:
             kind = "statement"  # its picture failed: keep the words on screen instead
         data = scene["data"]
+        if kind == "figure":  # a figure of the paper itself, cut from its PDF (paper_figures.py; the academic style)
+            image = data.get("image")
+            if not image or not (public / image).is_file():
+                kind, image = "statement", None
+            else:  # its own shape, so it is drawn as large as the frame allows (a 591 px chart sat small in the middle, 2026-11-30)
+                with Image.open(public / image) as opened:
+                    data = {**data, "size": list(opened.size)}
         if kind == "paper":
             if paper and (public / "paper.png").is_file():
-                image, data = "paper.png", {**_paper_card(paper, lang), "mode": scene["data"].get("mode", "source")}
+                kept = {k: scene["data"][k] for k in ("academic", "citation", "brand", "highlight") if k in scene["data"]}
+                image, data = "paper.png", {**_paper_card(paper, lang), **kept, "mode": scene["data"].get("mode", "source")}
             else:
                 kind = "hook" if scene["data"].get("mode") == "hook" else "statement"
         image = image or (cover_picture if kind == "ending" else None)
@@ -1040,7 +1449,9 @@ def render(root: Path, plan: dict, timing: dict, task_id: str, cfg: dict) -> Pat
             "headline": scene["headline"],
             "text": scene["text"] or (scene["headline"] if kind == "statement" else ""),
             "image": image,
+            "clip": clip,
             "hook_image": hook_picture if kind == "paper" and data.get("mode") == "hook" else None,
+            "authors": _authors_shown(root) if kind == "paper" and data.get("mode") == "hook" else [],
             "icon": scene["icon"],
             "source": (("Source: " if lang == "en" else "来源：") + scene["source"]) if scene["source"] else "",
             "data": data,
@@ -1059,12 +1470,12 @@ def render(root: Path, plan: dict, timing: dict, task_id: str, cfg: dict) -> Pat
         "captions": timing["captions"],
         "voice": "voice.mp3",
         "bgm": "bgm.mp3" if (public / "bgm.mp3").is_file() else None,
-        "bgmVolume": _bgm_volume(cfg) if journal_bgm else float(cfg.get("bgm_volume", 0.12)),
+        "bgmVolume": _bgm_volume(cfg, root) if journal_bgm else float(cfg.get("bgm_volume", 0.12)),
         "sfx": _sound_effects(scenes, public) if cfg.get("sfx", True) else [],
     }
     props_path = root / "props.json"
     _write(props_path, props)
-    if str(cfg.get("motion_engine", "remotion")) == "hyperframes":  # the HyperFrames renderer instead of Remotion
+    if str(cfg.get("motion_engine", "remotion")) == "hyperframes":  # since 2026-11-01
         from app.services import hyperframes_video
 
         try:
@@ -1095,7 +1506,7 @@ COVER_FRAME_SECONDS = 1.5  # the first shot has settled (its entrance spring tak
 
 
 def _first_frame_cover(root: Path, cover: Path) -> Path:
-    """Journal videos only (topic videos keep their own cover):
+    """Journal videos (2026-10-27):
     the cover is the first shot as the viewer sees it — the paper page with the opening
     question — taken from the video itself, with no title added."""
     frame = root / "output" / "frame.png"
@@ -1107,6 +1518,80 @@ def _first_frame_cover(root: Path, cover: Path) -> Path:
     image.save(cover.with_name(f"{cover.stem}-clean.png"), "PNG")
     image.save(cover.with_suffix(".jpg"), "JPEG", quality=85)
     return cover
+
+
+FINAL_LOOK_PROMPT = """下面几张图是一条竖屏科普短视频成片的截图拼图：每一格是一个镜头，按从左到右、从上到下的顺序排列（第一格是视频的第一帧）。
+请用 Read 工具把图片都打开看一遍，像发布前的质检员一样检查这条视频能不能发。
+
+只挑“观众一眼会觉得做坏了”的毛病：
+- 大片空白：整屏或大半屏是白的、黑的、纯色的，什么内容都没有（论文页镜头里一大块白纸也算）；
+- 文字出了问题：字被画面边缘切掉、叠在一起看不清、压在人物脸上、明显溢出卡片；
+- 三维小人镜头里：人被切掉一大半、几个人叠在一起、肢体断开、脸上没有眼睛、头顶图标挡住脸；
+- 画面破损、乱码、明显没渲染完。
+构图一般、配图不够好看、风格不统一都不算毛病。论文页镜头里，压在论文卡片下边缘的黄色小标题是设计如此（它会盖住卡片最后一两行字），
+论文卡片底部的文字被卡片边框截断也是正常的；第一帧论文页上压着一两张作者照片（带名字和单位）、挡住部分摘要也是设计如此，这些都不算毛病。
+但作者照片下面的名字或单位被截断、显示不全，算毛病。
+论文插图镜头里，横向很宽的图是放大后从左往右平移的（观众随着平移会看完整张图）：截图里图的左边或右边被画面边缘切掉一截、
+边上的字只剩半个，是设计如此，不算毛病。普通横图铺满画面宽度、占三成左右高，图例和坐标的小字看不太清，也是正常的，不算毛病；
+只有图缩成很窄一条（不到画面高度的五分之一）、连图的主要内容（曲线、柱子、图形）都看不清，才算毛病。
+
+图片文件：{files}
+
+只返回 JSON：{{"ok": true 或 false, "problems": ["第 N 格：哪里不对"]}}，没有毛病就返回 ok true 和空数组。"""
+
+
+FINAL_CONFIRM_PROMPT = """下面几张图是一条竖屏短视频的截图拼图（每一格一个镜头，从左到右，第一格是第一帧）。
+另一位质检员看了这些图，报了下面这些毛病。请用 Read 工具打开图片，逐条亲眼核实：图上确实是这样、观众一眼会觉得做坏了的，才算成立；
+看不出来、说得夸大、或者其实是设计如此（论文页上的作者照片、黄色小标题、论文卡片边缘截断、平移中的宽插图左右边缘被画面切掉）的，都不成立。
+
+报的毛病：
+{problems}
+
+图片文件：{files}
+
+只返回 JSON：{{"confirmed": ["成立的毛病，原样或改写成更准确的一句"], "rejected": ["不成立的毛病：为什么"]}}"""
+
+
+def final_look(root: Path, timing: dict) -> dict:
+    """The finished video looked at before it may be posted (2026-11-16):
+    one frame of every shot, shown to Claude. The verdict is kept in visual_review.json; a video with
+    problems is held back from posting (douyin.voice_problems)."""
+    folder = root / "visual_review"
+    folder.mkdir(exist_ok=True)
+    video = root / "output" / "final_video.mp4"
+    shots = timing["scenes"]
+    moments = [0.03] + [s["start"] + s.get("seconds", 2) * .85 for s in shots]  # late in the shot: its entrance has settled
+    frames = []
+    for n, moment in enumerate(moments):
+        frame = folder / f"f{n:02d}.jpg"
+        subprocess.run([utils.get_ffmpeg_binary(), "-y", "-loglevel", "error", "-ss", f"{moment:.2f}", "-i", str(video), "-frames:v", "1",
+                        "-vf", "scale=360:-1", str(frame)], check=False, timeout=60)
+        if frame.is_file():
+            frames.append(frame)
+    sheets = []
+    for k in range(0, len(frames), 8):  # eight shots to a picture, so each stays readable
+        part, sheet = frames[k:k + 8], folder / f"sheet{k // 8 + 1}.jpg"
+        inputs = [x for f in part for x in ("-i", str(f))]
+        graph = f"hstack=inputs={len(part)}" if len(part) > 1 else "null"
+        subprocess.run([utils.get_ffmpeg_binary(), "-y", "-loglevel", "error", *inputs, "-filter_complex", graph, str(sheet)], check=False, timeout=60)
+        if sheet.is_file():
+            sheets.append(sheet.name)
+    for frame in frames:
+        frame.unlink(missing_ok=True)
+    answer = script_review._json(script_review.claude_look(FINAL_LOOK_PROMPT.format(files="、".join(sheets)), folder)) if sheets else None
+    verdict = {"looked": bool(answer), "ok": bool(answer.get("ok", True)) if answer else True,
+               "problems": [str(p) for p in (answer or {}).get("problems") or []]}
+    if verdict["problems"]:  # a second look at the same pictures confirms each one (2026-11-22: four different false alarms in a day)
+        listing = "\n".join(f"- {p}" for p in verdict["problems"])
+        again = script_review._json(script_review.claude_look(FINAL_CONFIRM_PROMPT.format(files="、".join(sheets), problems=listing), folder))
+        if isinstance(again, dict) and isinstance(again.get("confirmed"), list):
+            verdict["first_look"] = verdict["problems"]
+            verdict["problems"] = [str(p) for p in again["confirmed"]]
+            verdict["ok"] = not verdict["problems"]
+    _write(root / "visual_review.json", verdict)
+    if verdict["problems"]:
+        logger.warning(f"final look found problems: {verdict['problems']}")
+    return verdict
 
 
 def make_cover(root: Path, plan: dict, data: StoryboardInput) -> Path:
@@ -1145,10 +1630,29 @@ def prune(cfg: dict, current: str) -> None:
 
     tasks = [p for p in base.iterdir() if p.is_dir()]
     finished = sorted((p for p in tasks if finished_at(p)), key=finished_at, reverse=True)
-    from app.services import douyin, tiktok
+    from app.services import douyin, tiktok, weixin, youtube
 
-    # a video still waiting to be posted on Douyin or TikTok is not old yet, however many came after it
-    keep_tasks = {*finished[:keep], base / current, *(base / task for task in [*douyin.queued(), *tiktok.queued()])}
+    # a video still waiting to be posted (Douyin, TikTok, 视频号, YouTube; 视频号's and YouTube's queues were not counted
+    # and a video waiting for 视频号 was deleted, 2026-11-30) or held on purpose (keep.json) is not old yet
+    try:
+        held = [str(t) for t in json.loads((base / "keep.json").read_text("utf-8"))]
+    except (OSError, ValueError):
+        held = []
+    waiting = [*douyin.queued(), *tiktok.queued(), *weixin.queued(), *youtube.queued(), *held]
+    # the Chinese video behind a queued English one (TikTok ranks by its Douyin plays), and anything posted in the last
+    # 30 days (the post checks, the comment and the never-twice check read it): two such were deleted (audit 2026-12-05)
+    for task in list(waiting):
+        try:
+            waiting.append((base / task / "english_of.txt").read_text("utf-8").strip())
+        except OSError:
+            pass
+    month_ago = time.time() - 30 * 86400
+    for task in tasks:
+        for mark in ("douyin.json", "weixin.json", "tiktok.json", "youtube.json"):
+            if (task / mark).is_file() and (task / mark).stat().st_mtime > month_ago:
+                waiting.append(task.name)
+                break
+    keep_tasks = {*finished[:keep], base / current, *(base / task for task in waiting)}
     day_ago = time.time() - 86400
     for task in tasks:
         if task in keep_tasks or (not finished_at(task) and task.stat().st_mtime > day_ago):
@@ -1195,28 +1699,72 @@ def share(root: Path, cfg: dict) -> str | None:
     return f"{base}/{token}"
 
 
-def _journal_bgm(cfg: dict) -> tuple[str | None, str, str]:
-    """(track path or "none" or None, credit, English credit): the pick made from the preview
-    (journal_video.handle_music_reply) wins over config.toml's journal_bgm."""
+def _bgm_choice(root: Path | None = None) -> dict | None:
+    """The user's pick (journal_video.handle_music_reply). A song from Douyin's own library (douyin_only, 2026-11-28)
+    is licensed on Douyin only: the English (TikTok) version takes the pick's fallback instead."""
     from app.services import journal_video
 
     choice = journal_video.bgm_choice()
+    if choice and choice.get("douyin_only") and _lang(root) == "en":
+        return choice.get("fallback") or None
+    if choice and choice.get("variants") and root is not None:
+        return {**choice, **_bgm_variant(root, choice)}
+    return choice
+
+
+HYPE_PROMPT = """下面是一条中文科普短视频的标题和口播。判断它的题材是不是很需要“热血”背景音乐：比赛、拼搏、逆袭、奋斗、对抗冲突、
+勇气、极限挑战、生死关头这类让人热血沸腾的内容才算；恋爱、男女差异、情绪、家庭、健康、日常习惯这类平常题材不算。
+标题：{title}
+口播：{text}
+只返回 JSON：{{"hype": true 或 false}}"""
+
+
+def _bgm_variant(root: Path, choice: dict) -> dict:
+    """Which of the picked tracks this video gets (2026-11-28: a main track, a hype one for
+    stirring topics, an occasional one): the hype track when the LLM finds the topic stirring, the occasional one every ``every``-th video
+    (by the task id), else the main one. Kept in bgm_pick.json so the render, the volume and the post agree."""
+    kept = root / "bgm_pick.json"
+    try:
+        name = json.loads(kept.read_text(encoding="utf-8"))["variant"]
+    except (OSError, ValueError, KeyError):
+        name = "main"
+        variants = choice.get("variants") or {}
+        try:
+            plan = _read(root / "plan.json") if (root / "plan.json").is_file() else _read(root / "voiceover.json")
+            answer = workflow._request_json(HYPE_PROMPT.format(title=plan.get("title", ""), text=plan.get("full_voiceover", "")[:800]),
+                                            task_id=root.name, stage="bgm")
+            if "hype" in variants and isinstance(answer, dict) and answer.get("hype") is True:
+                name = "hype"
+        except Exception as exc:  # noqa: BLE001 (the main track is never wrong)
+            logger.warning(f"bgm: topic not judged ({type(exc).__name__}: {exc}); main track")
+        sometimes = variants.get("sometimes") or {}
+        if name == "main" and sometimes and int(hashlib.md5(root.name.encode()).hexdigest(), 16) % int(sometimes.get("every", 6)) == 0:
+            name = "sometimes"
+        kept.write_text(json.dumps({"variant": name}), encoding="utf-8")
+        logger.info(f"bgm for {root.name}: {name}")
+    if name == "main":
+        return {}
+    return {k: v for k, v in (choice.get("variants") or {}).get(name, {}).items() if k != "every"}
+
+
+def _journal_bgm(cfg: dict, root: Path | None = None) -> tuple[str | None, str, str]:
+    """(track path or "none" or None, credit, English credit): the user's pick from the preview
+    (journal_video.handle_music_reply) wins over config.toml's journal_bgm."""
+    choice = _bgm_choice(root)
     if choice:
         return choice.get("path"), choice.get("credit", ""), choice.get("credit_en", "")
     return cfg.get("journal_bgm"), str(cfg.get("journal_bgm_credit") or ""), str(cfg.get("journal_bgm_credit_en") or "")
 
 
-def _bgm_volume(cfg: dict) -> float:
+def _bgm_volume(cfg: dict, root: Path | None = None) -> float:
     """The picked track's own loudness-matched volume (journal_video.matched_volume), else config's."""
-    from app.services import journal_video
-
-    choice = journal_video.bgm_choice() or {}
+    choice = _bgm_choice(root) or {}
     return float(choice.get("volume") or cfg.get("journal_bgm_volume", 0.23))
 
 
 def bgm_credit(root: Path, cfg: dict) -> str:
     """The attribution the journal track's CC BY licence asks for, appended to the description."""
-    path, credit, credit_en = _journal_bgm(cfg)
+    path, credit, credit_en = _journal_bgm(cfg, root)
     if _journal(root) is None or not path or path == "none":
         return ""
     text = credit_en if _lang(root) == "en" else credit
@@ -1286,7 +1834,7 @@ def deliver(root: Path, plan: dict, order, seconds: float, cfg: dict) -> None:
         if reviewed:
             message += f"\n审稿讨论：{link}/review.txt"
     else:
-        message += f"\n\n视频在本机：{video}"
+        message += f"\n\n视频在小主机：{video}"
     title = f"视频做好了：{plan['title']}"[:80]
     cover = root / "output" / "cover.jpg"
     extra = {"click": f"{link}/video.mp4", "download_url": f"{link}/video.mp4"} if link else {}
@@ -1324,15 +1872,21 @@ def run_order(order, *, notify: bool = True, order_path: Path | None = None) -> 
             _write(root / "fact_check.json", report)
         stage = "script"
         paper = _journal(root)  # a journal video: its own rules instead of the Europe stance
-        rules = JOURNAL_RULE if paper else STANCE_RULE
+        news = bool(paper and paper.get("kind") == "ainews")  # an AI news video (ai_news.py) rides the journal pipeline
+        rules = AINEWS_RULE if news else JOURNAL_RULE if paper else STANCE_RULE
         if fresh:
             # The edge voice reads ~5.5 characters a second; "about N seconds" alone gets
             # scripts that run short, so ask for the length in characters too.
-            base = build_journal_voiceover_prompt(data, paper) if paper else build_voiceover_prompt(data) + f"\n{rules}"
+            base = (build_ainews_voiceover_prompt(data, paper) if news else build_journal_voiceover_prompt(data, paper)) if paper \
+                else build_voiceover_prompt(data) + f"\n{rules}"
             chars = round(data.target_duration * 5 * _voice(root, cfg)[1])  # a faster voice says more per second
+            if paper:  # measured on the journal voice itself (Ava at 1.40: ~6 a second, 2026-11-21)
+                chars = round(data.target_duration * float(cfg.get("journal_chars_per_second", 6)))
             prompt = base + (
-                f"\n{JOURNAL_HOOK_RULE if paper else HOOK_RULE}\n"
-                f"full_voiceover 约 {chars} 个汉字（按这个语速每秒约 {chars / data.target_duration:.1f} 个字估算），不要明显少于这个字数。"
+                f"\n{JOURNAL_HOOK_RULE if paper else HOOK_RULE}\n" +
+                (f"full_voiceover 不超过 {chars} 个汉字（这个声音每秒约读 {cfg.get('journal_chars_per_second', 6)} 个字），"
+                 f"约 {data.target_duration} 秒，宁可短一点也不要凑字数。" if paper else
+                 f"full_voiceover 约 {chars} 个汉字（按这个语速每秒约 {chars / data.target_duration:.1f} 个字估算），不要明显少于这个字数。")
             )
             _write(root / "voiceover.json", write_script(prompt, data, task_id, ending=_ending(root)))
         voiceover = _read(root / "voiceover.json")
@@ -1340,7 +1894,8 @@ def run_order(order, *, notify: bool = True, order_path: Path | None = None) -> 
         if "measured_seconds" not in voiceover:
             # journal videos are asked for "about a minute": allow less overrun than topic videos
             limit = float(cfg.get("journal_length_max_ratio", 1.15)) if paper else None
-            voiceover = fit_length(root, task_id, data, voiceover, cfg, rules=rules, max_ratio=limit)
+            floor = float(cfg.get("journal_length_min_ratio", 0.85)) if paper else None
+            voiceover = fit_length(root, task_id, data, voiceover, cfg, rules=rules, max_ratio=limit, min_ratio=floor)
             _write(root / "voiceover.json", voiceover)
         stage = "polish"
         if "polished" not in voiceover:
@@ -1365,10 +1920,24 @@ def run_order(order, *, notify: bool = True, order_path: Path | None = None) -> 
         plan = _read(root / "plan.json")
         stage = "voice"
         timing = synthesize_voice(root, plan, cfg)
+        if paper and cfg.get("voxel_shots", False) and _style(root) != "academic":  # the academic style has no animation
+            # block-figure 3D animation for the body shots (app/services/voxel_shots.py); a shot it covers
+            # needs no picture
+            stage = "animation"
+            from app.services import voxel_shots
+
+            voxel_shots.make(root, plan, timing, task_id)
+        if paper:
+            author_photos(root, paper)
         stage = "images"
         generate_pictures(root, plan, data, cfg)
         stage = "render"
         render(root, plan, timing, task_id, cfg)
+        if _lang(root) != "en" and cfg.get("final_look", True) and not (root / "visual_review.json").is_file():
+            try:
+                final_look(root, timing)
+            except Exception as exc:  # noqa: BLE001 (the look must not stop a finished video)
+                logger.warning(f"final look skipped: {type(exc).__name__}: {exc}")
         stage = "cover"
         make_cover(root, plan, data)
         if notify:

@@ -492,46 +492,90 @@ max_queue = 5
 max_orders_per_day = 6
 order_timeout = 25200
 
-# --- Journal explainer pipeline (renderer = "remotion"); the values shown are the code's defaults ---
-# motion_engine = "remotion"         # "hyperframes" renders with HyperFrames (npx hyperframes) instead of Remotion
+# --- Journal explainer pipeline (renderer = "remotion") ---
+# Values after "#" are the code's defaults unless noted; the commented examples show a working setup.
+# motion_engine = "remotion"         # "hyperframes" renders with HyperFrames (npx hyperframes); falls back to Remotion on error
 # remotion_timeout = 3600
 # hyperframes_timeout = 1800
+# Writing and review
 # claude_first = false               # true: the Claude CLI (~/.local/bin/claude) writes scripts, DeepSeek only stands in
 # claude_model = "sonnet"            # "opus" writes better and is slower
-# opening_workshop = true            # title and opening question written and read-tested on their own (opening.py)
-# gpt_final_review = true            # a last GPT read of the Chinese script before rendering
+# writer = ""                        # "gemini": titles and narration by Gemini (chat page via ~/tools/gemini-web/ask.py, else the agyp CLI); Claude stands in and reviews
+# gemini_model = "gemini-4-neon-high"   # model for the Gemini CLI fallback
+# opening_workshop = true            # title and opening line written, read blind and scored on their own (opening.py)
+# gpt_final_review = true            # a last GPT (else Claude) read of the Chinese script against the voice's word split
+# final_look = true                  # frames of the finished video shown to Claude; problems hold it back from posting
 # smart_captions = true              # captions split where the sense pauses, by the LLM
 # tighten_pauses = true              # shorten the TTS voice's pauses
 # scene_backgrounds = true           # a dimmed picture behind text shots (one more image per shot)
 # sfx = true                         # sound effects on scene changes
 # length_min_ratio = 0.85            # spoken length allowed around the target duration
 # length_max_ratio = 1.35
-# keep_videos = 3                    # finished videos kept on disk and in the share folder
+# keep_videos = 3                    # finished videos kept on disk and in the share folder (e.g. 20: Chinese + English per episode)
+# Journal videos
+# brand = "科普频道"                 # account name on the 论文带读 title card
+# journal_style = ""                 # "academic": the 论文带读 style (paper page, highlighted passages, figures; academic.py); classic when no free PDF
+# voxel_shots = false                # body shots acted out by block figures in 3D (voxel_shots.py, voxel/); needs `npm install three playwright-core` in voxel/
+# voxel_rig = false                  # people as ordinary low-poly humans with motion-captured movement (voxel/rig/, Quaternius CC0 assets, see README)
+# journal_duration = 45              # seconds the script aims at
+# journal_length_min_ratio = 0.85    # e.g. 0.5: a short script is not padded out; only a stub is lengthened
+# journal_chars_per_second = 6       # script length limit = journal_duration x this (e.g. 4.9 for Ava at 1.2)
 # journal_per_day = 3                # journal videos made per day (the daily one plus fill-ups for the posting queue)
 # journal_propose_count = 10         # topics in the morning list
 # journal_choose_by = "09:00"        # shown in the morning list; keep in step with mpt-journal-daily.timer
 # journal_max_age_days_journals = 45 # how far back the OpenAlex journal listing goes
+# journal_force_pet = false          # always put a pet study on the morning list
+# journal_evergreen = true           # well-cited older papers judged for lasting worth join the morning list
+# journal_evergreen_min_age_years = 2
+# journal_evergreen_min_cited = 150
+# journal_evergreen_sample = 40
+# journal_closing_lines = []         # last sentence, one wording per video (e.g. "下期想看哪类研究，评论区直接说"); [] = the opening claim again
+# journal_closing_lines_en = []
+# Voices (Edge TTS)
+# journal_voice_name = "zh-CN-YunxiNeural-Male"   # e.g. "en-US-AvaMultilingualNeural-Female" (multilingual voice reading Chinese)
+# journal_voice_rate = 1.1                        # e.g. 1.3
+# journal_opening_rate = 1.2         # the opening sentence voiced at its own pace (unset = same as the rest)
+# journal_opening_comma_pause = 0.45 # gap put in at the opening claim's comma (e.g. 0.35, heard as about 0.3 s)
+# journal_hook_pause = 0.25          # seconds of quiet after the opening claim
+# journal_voice_ab = false           # male and female voice take turns, one video each
+# journal_female_voices = []         # female voices that take turns, e.g. ["en-US-AvaMultilingualNeural-Female"]
+# journal_male_voice_name = "zh-CN-YunxiNeural-Male"   # e.g. "zh-CN-YunyangNeural-Male"
+# journal_male_voice_rate = 1.0                        # e.g. 1.17
+# journal_male_opening_rate = 1.07                     # unset = same as the rest
+# journal_voice_rates = {}           # [rate, opening rate] per voice whose own pace differs
+# journal_voice_pauses = {}          # [full stop, comma] seconds kept per voice, e.g. { "en-US-AvaMultilingualNeural-Female" = [0.13, 0.095] }
+# Music
 # journal_bgm = ""                   # a track path relative to the project root, or "none"
 # journal_bgm_credit = ""            # credit line for the track (Chinese description)
 # journal_bgm_credit_en = ""
 # journal_bgm_volume = 0.23
+# English version
 # english_version = true             # also make an English version of every journal video
 # english_voice_name = "en-US-AndrewNeural-Male"
-# english_voice_rate = 1.0
+# english_voice_rate = 1.0           # e.g. 1.12
+# english_female_voice_name = "en-US-AvaMultilingualNeural-Female"   # used when the Chinese video had the female voice
+# english_female_voice_rate = 1.08   # e.g. 1.18
 # Download links: deploy/share_server.py serves share_dir; share_base_url is how the phone reaches it.
 # share_base_url = ""                # e.g. "https://your-host.example.com" or "http://100.64.0.1:8090" (your tailnet address)
 # share_dir = ""                     # defaults to storage/share
+# share_days = 14
 # share_note = ""                    # a line added under the link, e.g. that the phone needs the VPN on
 # webui_unload_url = ""              # optional: URL that asks another sd-server on this machine to unload its model
-# Auto-posting (off by default). It drives the creator sites with a logged-in headless browser
-# (Playwright in ~/tools/browser-venv; scripts/douyin_browser.py, scripts/tiktok_browser.py).
-# Read the risks in README.md before turning it on.
+# Auto-posting (off by default). It drives the creator sites with a logged-in browser
+# (Playwright in ~/tools/browser-venv; scripts/*_browser.py). Read the risks in README.md before turning it on.
 # douyin_auto_post = false
 # douyin_visibility = "public"       # public / friends / private
 # douyin_declare_ai = false          # tick Douyin's "AI generated" declaration
+# douyin_papermark = true            # tag paper read-throughs for Douyin's 科研人成长计划
+# douyin_comment_question = true     # the account's own question as the first comment
+# douyin_relationship_collection = ""   # name of a 合集 for relationship videos
+# douyin_history_collection = ""        # name of a 合集 for the history series
+# weixin_auto_post = true           # with douyin_auto_post: the same Chinese video on WeChat Channels (视频号) too
 # tiktok_auto_post = false
 # tiktok_visibility = "public"
 # tiktok_ai_label = true             # TikTok's AI-generated label
+# youtube_auto_post = true          # with tiktok_auto_post: the English video as a YouTube Short too (agent Chrome with CDP on 127.0.0.1:9222)
+# youtube_visibility = "public"
 
 # =============================================================================
 # WebUI Preferences / WebUI 偏好

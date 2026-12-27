@@ -1,4 +1,4 @@
-"""HyperFrames renderer for the animated explainers, used instead of Remotion.
+"""HyperFrames renderer for the animated explainers (2026-11-01).
 
 motion_video.render builds the same props it gives Remotion (scenes with their timing, captions,
 voice, music, sound effects); this module draws them as one HTML page animated with GSAP and has the
@@ -33,9 +33,9 @@ VERSION = "0.8.228"  # pinned: a project re-renders the same way until this is m
 FPS = 30
 # HyperFrames plays the mono voice-over at full level on both channels, 3 dB above the Remotion mix
 # (measured on the revenge video: -21.1 vs -24.1 LUFS, music alone equal). Music and sound effects
-# go up as much, so they keep the place under the voice that was approved.
+# go up as much, so they keep the place under the voice the user approved.
 MONO_GAIN = 1.413
-CARD_W, CARD_H, CARD_TOP, PAPER_TOP = 1000, 1240, 210, 96  # the big paper window ("可以大一些")
+CARD_W, CARD_H, CARD_TOP, PAPER_TOP = 1000, 1240, 210, 96  # the big paper window (made larger)
 FOCUS_AT = (500, 430)  # where the quoted lines land in the window
 CJK_FONT = "/usr/share/fonts/opentype/noto/NotoSansCJK-{}.ttc"
 EMOJI_FONT = "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf"
@@ -71,6 +71,42 @@ def latin(text: str) -> bool:
     return bool(chars) and sum(ord(c) >= 0x2E80 for c in chars) <= 0.2 * len(chars)
 
 
+FIG_BOX = (980, 1110)  # the room for a paper's figure under the top bar (fig-card, less a little for the slow zoom)
+
+
+def _fig_size(size) -> str:
+    """The figure as large as FIG_BOX allows, small ones scaled up (the white paper is the image's own padding)."""
+    try:
+        w, h = float(size[0]), float(size[1])
+    except (TypeError, ValueError, IndexError):
+        return ""
+    pad = 48  # 24 px of white on each side
+    scale = min((FIG_BOX[0] - pad) / w, (FIG_BOX[1] - pad) / h)
+    return f"width:{round(w * scale + pad)}px;height:{round(h * scale + pad)}px;max-width:none;max-height:none"
+
+
+WIDE_FIG = 2.0      # a figure this many times wider than tall is shown larger than the frame and panned across
+WIDE_HEIGHT = 640   # its height then (a 3:1 path diagram fitted to the width was a strip a quarter of the screen high,
+                    # its words unreadable: the visual check stopped "你越管着孩子……", 2026-12-02)
+
+
+def _fig_wide(size) -> int:
+    """How far (px) a wide figure is panned to each side; 0 for one that fits."""
+    try:
+        w, h = float(size[0]), float(size[1])
+    except (TypeError, ValueError, IndexError):
+        return 0
+    if w / h < WIDE_FIG:
+        return 0
+    shown = w * (WIDE_HEIGHT - 48) / h + 48
+    return max(0, round((shown - 1080) / 2 + 40))
+
+
+def _wide_size(size) -> str:
+    w, h = float(size[0]), float(size[1])
+    return (f"width:{round(w * (WIDE_HEIGHT - 48) / h + 48)}px;height:{WIDE_HEIGHT}px;max-width:none;max-height:none")
+
+
 def pieces(text: str, highlight: str = "") -> str:
     """One span per character (Chinese) or per word (English) so GSAP can stagger them; the
     highlighted phrase gets a marker. A long Chinese line breaks after its comma."""
@@ -81,9 +117,23 @@ def pieces(text: str, highlight: str = "") -> str:
         if english:
             return " ".join(f"<span>{esc(w)}</span>" for w in part.split())
         cut = len(text) > 8
+        # a Latin word or a number stays one span, so a line never breaks inside it ("Nothing Ear Not | e", 2026-11-24)
+        tokens = re.findall(r"[A-Za-z0-9][A-Za-z0-9.'’\-]*|\s+|.", part)
         return "".join((f"<span>{esc(c)}</span><br />" if c == "，" and cut else f"<span>{esc(c)}</span>")
-                       if c.strip() else " " for c in part)
+                       if c.strip() else " " for c in tokens)
 
+    if not english and "，" not in text and len(text) > 11:
+        # a long Chinese line without a comma breaks where its meaning allows, as the cover does
+        # ("耳机的充电盒也 | 能用来录音吗？" read badly, 2026-11-24; with a highlight too: "刷 | 手机" split, 2026-11-29)
+        try:
+            from app.services import douyin
+
+            lines = douyin._title_lines(text, douyin._font("Black", 84), 900)
+            if len(lines) == 2 and (not highlight or highlight not in text or any(highlight in line for line in lines)):
+                return "<br />".join(pieces(line, highlight if highlight in line else "") if len(line) <= 11 else spans(line)
+                                     for line in lines)
+        except Exception:  # noqa: BLE001 (the browser's own wrapping then)
+            pass
     if highlight and highlight in text:
         before, after = text.split(highlight, 1)
         # English words are spaced, but not before the punctuation that follows ("A link, not a cause")
@@ -134,7 +184,7 @@ def locate(quote: str, words: list[dict]) -> list[list[int]] | None:
     return sorted(rects.values(), key=lambda r: r[1])
 
 
-# 视频号 review: sex-act wording must not reach the screen; 出轨/吃醋 are fine
+# 视频号 review (2026-10-30): sex-act wording must not reach the screen; 出轨/吃醋 are fine
 UNREVIEWABLE = re.compile(r"性接触|性行为|性关系|性生活|性交|做爱|上床|\bsex(?:ual|ually)?\b|\bintercourse\b", re.I)
 
 FOCUS_PROMPT = """这是一条中文科普短视频，讲一篇论文。下面是论文页面上 OCR 出来的英文（摘要），和视频的口播稿。
@@ -238,13 +288,22 @@ def _head(text: str, size: int = 76, cls: str = "head") -> str:
 
 
 BACKED = ("statement", "icon", "list", "compare", "number", "percent", "bars")  # words and figures over a picture
+SPLIT = ("list", "compare", "number", "percent", "bars")  # over an animation these go to the top of the screen
 
 
 def scene_markup(s: dict) -> str:
     kind = s["type"]
     inner = _scene_markup(s)
+    if kind in SPLIT and s.get("clip"):
+        # lists, numbers and comparisons over an animation: the cards at the top, smaller, the figures below them
+        # (voxel_shots frames these shots "low"); centred, the cards sat on the figures' faces (2026-11-16)
+        return f"""
+      <div class="shade-top"></div><div class="split-wrap">{inner}</div>"""
+    if kind in BACKED and s.get("clip"):  # words and figures over the shot's animation (the clip is its own element)
+        return f"""
+      <div class="shade-back"></div>{inner}"""
     if kind in BACKED and s.get("image"):
-        # the shot's own picture behind the words, dimmed, slowly moving (black cards with
+        # the shot's own picture behind the words, dimmed, slowly moving (2026-11-14: black cards with
         # only captions popping up were dull)
         return f"""
       <div class="photo back"><img src="assets/{esc(s["image"])}" alt="" /></div><div class="shade-back"></div>{inner}"""
@@ -254,13 +313,73 @@ def scene_markup(s: dict) -> str:
 def _scene_markup(s: dict) -> str:
     kind, d = s["type"], s.get("data") or {}
     head, text = s.get("headline") or "", s.get("text") or ""
+    if kind == "paper" and d.get("mode") == "hook" and d.get("academic"):
+        # The academic style (2026-11-28, after a reference video): the claim in big type with its key words in
+        # red, the researchers' portraits, the full citation under them; the paper's page dim behind. The last shot
+        # is this card again, so the video runs on into its own start.
+        # long names in smaller type ("Alexandra DiFeliceantonio" was cut and the video held back, 2026-12-03)
+        faces = "".join(f'<div class="author"><img src="assets/{esc(a["image"])}" alt="" />'
+                        f'<b style="font-size:{min(30, fit(a["name"], 30, 330, 18))}px">{esc(a["name"])}</b>'
+                        f'<i style="font-size:{min(20, fit(a["place"], 20, 330, 14))}px">{esc(a["place"])}</i></div>'
+                        for a in s.get("authors") or [])
+        if s.get("lang") == "en":
+            faces = "".join(f'<div class="author"><img src="assets/{esc(a["image"])}" alt="" />'
+                            f'<b style="font-size:{min(28, fit(a["name"], 28, 256, 18))}px">{esc(a["name"])}</b>'
+                            f'<i style="font-size:{min(19, fit(a["place"], 19, 256, 14))}px">{esc(a["place"])}</i></div>'
+                            for a in s.get("authors") or [])  # the narrower portraits cut "Tyler VanderWeel" (2026-12-03)
+            # YouTube Shorts: 92% swiped past (2026-12-03) a first frame of small print: the claim alone in very big type,
+            # smaller portraits, no citation, the page darker behind
+            return f"""
+      <div class="acad-bg dim"><img src="assets/{esc(s.get('image') or 'paper.png')}" alt="" /></div>
+      <div class="acad-shade"></div>
+      <div class="acad-hook en">
+        <p class="acad-journal">{esc(d.get("journal"))} · {esc(d.get("date"))}</p>
+        <h1 class="acad-title chars" style="font-size:{fit_lines(head, 132, 980, 2, 84)}px">{pieces(head, d.get("highlight", ""))}</h1>
+        <div class="acad-faces">{faces}</div>
+      </div>"""
+        return f"""
+      <div class="acad-bg"><img src="assets/{esc(s.get('image') or 'paper.png')}" alt="" /></div>
+      <div class="acad-shade"></div>
+      <div class="acad-hook">
+        <p class="acad-journal">{esc(d.get("journal"))} · {esc(d.get("date"))}</p>
+        <h1 class="acad-title chars" style="font-size:{fit_lines(head, 100, 940, 2, 64)}px">{pieces(head, d.get("highlight", ""))}</h1>
+        <div class="acad-faces">{faces}</div>
+        <p class="acad-cite">{esc(d.get("citation"))}</p>
+      </div>"""
+    if kind == "figure":
+        def _fig_card(s: dict, d: dict) -> str:
+            pan = _fig_wide(d.get("size"))
+            if pan:  # wide: larger than the frame, panned from its left to its right while it is talked about
+                return (f'<div class="fig-card wide"><img src="assets/{esc(s.get("image"))}" alt="" data-pan="{pan}" '
+                        f'style="{_wide_size(d.get("size"))}" /></div>')
+            return f'<div class="fig-card"><img src="assets/{esc(s.get("image"))}" alt="" style="{_fig_size(d.get("size"))}" /></div>'
+
+        return f"""
+      <div class="acad-bg dim"><img src="assets/paper.png" alt="" /></div>
+      <div class="acad-shade"></div>
+      <div class="acad-top"><b>{esc(d.get("brand"))}</b><span>{esc(d.get("label") or "文章简介")}</span></div>
+      {_fig_card(s, d)}"""
     if kind == "paper" and d.get("mode") == "hook":
         # The first frame is the paper's page, bright and readable; within a second the shot's picture
-        # pops in over it and the page dims behind the question: the first three seconds get an
-        # eye-catching picture, but the very first frame is always the paper page.
+        # pops in over it and the page dims behind the question (2026-11-14: an eye-catching
+        # picture in the first seconds, but the very first frame is the paper's page).
+        faces = "".join(f'<div class="author"><img src="assets/{esc(a["image"])}" alt="" /><b>{esc(a["name"])}</b><i>{esc(a["place"])}</i></div>'
+                        for a in s.get("authors") or [])
+        faces = f'<div class="authors">{faces}</div>' if faces else ""
+        if s.get("clip"):
+            # the first frame is still the page; after half a second it gives way to the opening in 3D (the clip
+            # plays under the shot), the question at the top over it (2026-11-18)
+            return f"""
+      <div class="page-bg"><img src="assets/{esc(s.get('image') or 'paper.png')}" alt="" />{faces}</div>
+      <div class="shade-top hook-shade"></div>
+      <div class="in hook-top">
+        {_badge(d)}
+        <h1 class="hook chars" style="font-size:{fit_lines(head, 92)}px">{pieces(head)}</h1>
+        <div class="bar"></div>
+      </div>"""
         card = (f'<div class="hook-photo"><img src="assets/{esc(s["hook_image"])}" alt="" /></div>' if s.get("hook_image") else "")
         return f"""
-      <div class="page-bg"><img src="assets/{esc(s.get('image') or 'paper.png')}" alt="" /></div>
+      <div class="page-bg"><img src="assets/{esc(s.get('image') or 'paper.png')}" alt="" />{faces}</div>
       <div class="shade"></div>
       <div class="in{' with-photo' if card else ''}">
         {_badge(d)}
@@ -320,8 +439,9 @@ def _scene_markup(s: dict) -> str:
                         f'<span>{esc(i)}</span></li>' for i in (d.get("items") or [])[:5])
         return f"""
       <div class="in">{_icon(s, 130)}{_head(head)}<ul class="list">{items}</ul></div>"""
-    if kind in ("illustration", "ending") and s.get("image"):
-        photo = f'<div class="photo"><img src="assets/{esc(s["image"])}" alt="" /></div><div class="shade-photo"></div>'
+    if kind in ("illustration", "ending") and (s.get("image") or s.get("clip")):
+        photo = (f'<div class="photo"><img src="assets/{esc(s["image"])}" alt="" /></div><div class="shade-photo"></div>' if s.get("image")
+                 else '<div class="shade-clip"></div>')
         credit = f'<div class="credit">{esc(s.get("credit"))}</div>' if s.get("credit") else ""
         if kind == "ending":
             return f"""
@@ -468,7 +588,7 @@ def build(root: Path, props: dict, focus: dict | None = None, lang: str = "zh") 
         shutil.rmtree(assets)
     assets.mkdir(parents=True)
     for f in (root / "public").glob("*"):
-        if f.suffix.lower() in (".png", ".jpg", ".jpeg", ".mp3", ".wav"):
+        if f.suffix.lower() in (".png", ".jpg", ".jpeg", ".mp3", ".wav", ".mp4"):
             shutil.copy2(f, assets / f.name)
     total = props["durationInFrames"] / FPS
     geometry = paper_geometry(focus, gloss=lang != "en")
@@ -479,12 +599,19 @@ def build(root: Path, props: dict, focus: dict | None = None, lang: str = "zh") 
 
     sections = "\n".join(
         f'    <section id="s{s["id"]}" class="clip scene t-{s["type"]}" data-start="{s["start"]:.3f}" '
-        f'data-duration="{s["dur"]:.3f}" data-track-index="1">{scene_markup(s)}\n    </section>' for s in scenes)
+        f'data-duration="{s["dur"]:.3f}" data-track-index="1">{scene_markup({**s, "lang": lang})}\n    </section>' for s in scenes)
+    # a shot's block-figure animation plays under it, silent, as its own timed element
+    clips = "\n".join(
+        f'    <video id="v{s["id"]}" class="clip vclip" muted playsinline src="assets/{esc(s["clip"])}" data-start="{s["start"]:.3f}" '
+        f'data-duration="{s["dur"]:.3f}" data-track-index="21"></video>' for s in scenes if s.get("clip"))
     caps = []
+    # English (YouTube Shorts, TikTok): higher and narrower, left of the like/comment/share column and above the channel
+    # row - at 1530 px the phone page covered them (2026-12-02)
+    cap_style, cap_width = ("top:1330px;right:120px;", 760) if lang == "en" else ("", 960)
     for i, c in enumerate(captions):
         end = captions[i + 1]["start"] if i + 1 < len(captions) else max(c["end"], min(total, c["end"] + 0.4))
         caps.append(f'    <div id="c{i}" class="clip cap" data-start="{c["start"]:.3f}" data-duration="{max(0.1, end - c["start"]):.3f}" '
-                    f'data-track-index="2"><div class="cap-in" style="font-size:{fit(c["text"], 62, 960)}px">'
+                    f'data-track-index="2"><div class="cap-in" style="{cap_style}font-size:{fit(c["text"], 62, cap_width)}px">'
                     f'<span class="txt">{esc(c["text"])}</span></div></div>')
     lane = json.dumps({"version": 1, "lanes": [{"target": "volume", "points": duck_lane(captions, total)}]})
     audio = [f'    <audio id="voice" src="assets/{esc(props["voice"])}" data-start="0" data-track-index="3" data-volume="1"></audio>']
@@ -501,11 +628,12 @@ def build(root: Path, props: dict, focus: dict | None = None, lang: str = "zh") 
 
     data = {"total": total, "captions": [{"start": c["start"], "end": c["end"]} for c in captions],
             "scenes": [{"id": s["id"], "type": s["type"], "start": s["start"], "dur": s["dur"], "n": n,
-                        "backed": s["type"] in BACKED and bool(s.get("image")), "photo": bool(s.get("hook_image")),
+                        "backed": s["type"] in BACKED and bool(s.get("image")) and not s.get("clip"), "photo": bool(s.get("hook_image")), "clip": bool(s.get("clip")),
                         "mode": (s.get("data") or {}).get("mode", ""), "focus": s.get("focus"),
+                        "academic": bool((s.get("data") or {}).get("academic")),
                         "count": float((s.get("data") or {}).get("count_to") or 0),
                         "decimals": _decimals(s), "share": _share(s)} for n, s in enumerate(scenes)]}
-    page = (TEMPLATE.replace("%TOTAL%", f"{total:.3f}").replace("%SECTIONS%", sections)
+    page = (TEMPLATE.replace("%TOTAL%", f"{total:.3f}").replace("%SECTIONS%", clips + "\n" + sections)
             .replace("%CAPTIONS%", "\n".join(caps)).replace("%AUDIO%", "\n".join(audio))
             .replace("%DATA%", json.dumps(data, ensure_ascii=False))
             .replace("%CARD_W%", str(CARD_W)).replace("%CARD_H%", str(CARD_H)).replace("%PAPER_TOP%", str(PAPER_TOP)))
@@ -611,6 +739,35 @@ TEMPLATE = r"""<!doctype html>
       .mark { position: absolute; left: -4px; right: -4px; bottom: 6px; height: 22px; background: rgba(255,197,61,.28); border-radius: 6px; transform-origin: 0 50%; z-index: -1; }
       .icon { line-height: 1; margin-bottom: 26px; }
 
+      .acad-bg { position: absolute; inset: 0; overflow: hidden; }
+      .acad-bg img { width: 100%; height: 100%; object-fit: cover; filter: blur(6px) brightness(.38) saturate(.6); transform: scale(1.08); }
+      .acad-bg.dim img { filter: blur(10px) brightness(.25) saturate(.4); }
+      .acad-shade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(8,12,24,.35), rgba(8,12,24,.7)); }
+      .acad-hook { position: absolute; left: 0; right: 0; top: 150px; padding: 0 64px; display: flex; flex-direction: column; align-items: center; text-align: center; }
+      .acad-journal { font-size: 34px; font-weight: 700; color: #fcc436; margin: 0 0 26px; letter-spacing: .02em; }
+      .acad-title { font-weight: 900; line-height: 1.22; color: #fff; margin: 0; text-shadow: 0 6px 30px rgba(0,0,0,.7); text-wrap: balance; }
+      .acad-title .hl { color: #ff4b4b; }
+      .acad-title .hl .mark { display: none; }
+      .acad-faces { display: flex; justify-content: center; gap: 36px; margin-top: 70px; }
+      .acad-faces .author { width: 360px; background: #fff; padding: 8px; box-shadow: 0 18px 50px rgba(0,0,0,.45); }
+      .acad-faces .author img { width: 344px; height: 420px; object-fit: cover; object-position: 50% 15%; display: block; }
+      .acad-hook.en { bottom: 640px; justify-content: center; }  /* centred above the English captions (top 1330) */
+      .acad-hook.en .acad-journal { font-size: 36px; margin-bottom: 34px; }
+      .acad-hook.en .acad-faces { margin-top: 56px; }
+      .acad-hook.en .acad-faces .author { width: 290px; }
+      .acad-hook.en .acad-faces .author img { width: 274px; height: 330px; }
+      .acad-faces .author b { display: block; background: #0d101c; color: #fff; font-size: 30px; font-weight: 900; padding: 10px 6px 2px; }
+      .acad-faces .author i { display: block; background: #0d101c; color: #fcc436; font-style: normal; font-size: 20px; font-weight: 700; padding: 0 8px 10px; }
+      .acad-cite { margin-top: 48px; font-size: 24px; line-height: 1.45; color: rgba(255,255,255,.82); text-align: left; max-width: 950px; }
+      .acad-top { position: absolute; top: 110px; left: 60px; right: 60px; display: flex; justify-content: space-between; align-items: baseline; color: #fff; }
+      .acad-top b { font-size: 40px; font-weight: 900; }
+      .acad-top span { font-size: 44px; font-weight: 900; color: #fcc436; }
+      .fig-card { position: absolute; left: 50px; right: 50px; top: 220px; height: 1180px;
+                  display: flex; align-items: center; justify-content: center; }
+      /* the white paper only as big as the figure (a wide figure in a tall white card left half of it blank, 2026-11-28) */
+      .fig-card img { max-width: 100%; max-height: 94%; object-fit: contain; display: block; box-sizing: border-box;
+                      background: #fff; padding: 24px; border-radius: 16px; box-shadow: 0 24px 70px rgba(0,0,0,.5); }
+      .fig-card.wide { left: 0; right: 0; overflow: visible; }
       .page-bg { position: absolute; inset: 0; overflow: hidden; }
       .page-bg img { width: 100%; height: 100%; object-fit: cover; }
       .shade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(10,14,26,.55) 0%, rgba(10,14,26,.88) 30%, rgba(10,14,26,.9) 60%, rgba(10,14,26,.96) 100%); }
@@ -619,11 +776,23 @@ TEMPLATE = r"""<!doctype html>
       .hook-photo { width: 820px; height: 700px; border-radius: 44px; overflow: hidden; margin-bottom: 44px; border: 8px solid #fff;
         box-shadow: 0 40px 110px rgba(0,0,0,.7); transform-origin: 50% 60%; }
       .hook-photo img { width: 100%; height: 100%; object-fit: cover; }
+      .vclip { z-index: 3; width: 1080px; height: 1920px; object-fit: cover; }
+      .shade-clip { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(10,14,26,.38) 0%, rgba(10,14,26,0) 22%, rgba(10,14,26,0) 70%, rgba(10,14,26,.5) 100%); }
       .photo.back img { filter: saturate(.95) brightness(.82); }
       .shade-back { position: absolute; inset: 0; background:
         radial-gradient(85% 46% at 50% 40%, rgba(8,11,22,.66) 0%, rgba(8,11,22,.40) 60%, rgba(8,11,22,.12) 100%),
         linear-gradient(180deg, rgba(8,11,22,.30) 0%, rgba(8,11,22,0) 26%, rgba(8,11,22,0) 62%, rgba(8,11,22,.72) 100%); }
       .scene .photo.back + .shade-back + .in { text-shadow: 0 4px 26px rgba(0,0,0,.85); }
+      .shade-top { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(8,11,22,.82) 0%, rgba(8,11,22,.62) 34%, rgba(8,11,22,0) 50%, rgba(8,11,22,0) 76%, rgba(8,11,22,.5) 100%); }
+      .authors { position: absolute; left: 0; right: 0; top: 820px; display: flex; justify-content: center; gap: 40px; }
+      .author { width: 330px; background: #fff; padding: 8px; box-shadow: 0 18px 50px rgba(0,0,0,.35); }
+      .author img { width: 314px; height: 380px; object-fit: cover; object-position: 50% 15%; display: block; }
+      .author b { display: block; background: #0d101c; color: #fff; font-size: 30px; font-weight: 900; text-align: center; padding: 10px 6px 2px; white-space: nowrap; overflow: hidden; }
+      .author i { display: block; background: #0d101c; color: #fcc436; font-style: normal; font-size: 20px; line-height: 1.2; font-weight: 700; text-align: center; padding: 2px 8px 10px; white-space: normal; overflow: hidden; max-height: 58px; }
+      .hook-top { position: absolute; top: 130px; left: 0; padding: 0 70px; }
+      .hook-top .hook { text-shadow: 0 6px 30px rgba(0,0,0,.85); }
+      .split-wrap { position: absolute; left: 0; right: 0; top: 110px; transform: scale(.74); transform-origin: 50% 0; }
+      .split-wrap .in { padding: 0 60px; text-shadow: 0 4px 26px rgba(0,0,0,.85); }
       .shade-hook { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(5,7,15,.25) 20%, rgba(5,7,15,.88) 75%); }
       .badge { display: inline-flex; align-items: center; gap: 18px; max-width: 920px; padding: 14px 30px; border-radius: 999px; background: var(--amber); color: #1b1300; margin-bottom: 48px; }
       .badge b { font-size: 46px; font-weight: 900; line-height: 1.15; text-wrap: balance; text-align: left; }
@@ -644,7 +813,7 @@ TEMPLATE = r"""<!doctype html>
       .gloss span { display: inline-block; padding: 22px 34px; border-radius: 22px; background: rgba(10,14,26,.92); border: 3px solid var(--amber);
         color: #fff; font-size: 52px; font-weight: 900; line-height: 1.35; text-wrap: balance; box-shadow: 0 18px 50px rgba(0,0,0,.5); }
       .chip { display: inline-block; padding: 16px 36px; border-radius: 18px; background: var(--amber); color: #1b1300; font-weight: 900; box-shadow: 0 16px 40px rgba(0,0,0,.4); }
-      .chip.low { margin-top: -70px; position: relative; }
+      .chip.low { margin-top: -70px; position: relative; }  /* on the card's bottom edge; lower, it met the captions (2026-11-16) */
 
       .stmt { font-weight: 900; line-height: 1.3; text-wrap: balance; }
       .head { font-weight: 900; line-height: 1.25; margin-bottom: 50px; text-wrap: balance; }
@@ -764,8 +933,41 @@ TEMPLATE = r"""<!doctype html>
           T(S + " .photo.back img", moves[0], Object.assign({ duration: d, ease: "none" }, moves[1]), t);
           T(S + " .photo.back", { opacity: 0 }, { opacity: 1, duration: 0.35, ease: "power1.out" }, t);
         }
-        if (s.type === "paper" && s.mode === "hook") {
-          T(S + " .page-bg img", { scale: 1.12 }, { scale: 1.0, duration: d, ease: "power1.out" }, t);
+        if (s.type === "paper" && s.mode === "hook" && s.academic) {
+          T(S + " .acad-bg img", { scale: 1.08 }, { scale: 1.16, duration: d, ease: "none" }, t);
+          if (t < 0.05) {
+            // the very first frame is the cover and the preview: the whole card is there at once (the English version
+            // was held back for a first frame with half a title, 2026-11-28); only a slow settle
+            T(S + " .acad-title, " + S + " .acad-faces, " + S + " .acad-cite, " + S + " .acad-journal", { scale: 1.03 }, { scale: 1, duration: 0.8, ease: "power2.out" }, t);
+          } else {
+            fade(S + " .acad-journal", t + 0.05, { y: -30 });
+            pop(S + " .acad-title > span", t + 0.1);
+            T(S + " .acad-faces .author", { scale: 0.6, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.45, ease: "back.out(1.6)", stagger: 0.12 }, t + 0.35);
+            fade(S + " .acad-cite", t + 0.6);
+          }
+        } else if (s.type === "figure") {
+          fade(S + " .acad-top", t + 0.02, { y: -30 });
+          T(S + " .fig-card", { y: 80, opacity: 0, scale: 0.96 }, { y: 0, opacity: 1, scale: 1, duration: 0.45, ease: "power3.out" }, t + 0.05);
+          // small moves: the figure carries its own white paper now, and a 1.12 zoom pushed a tall one over the top bar (2026-11-29)
+          const pan = [[{ scale: 1.0 }, { scale: 1.05 }], [{ scale: 1.05, y: -12 }, { scale: 1.0, y: 0 }], [{ scale: 1.0, x: -14 }, { scale: 1.04, x: 14 }]][s.n % 3];
+          const wide = document.querySelector(S + " .fig-card.wide img");
+          if (wide) {  // a wide figure: from its left part to its right part
+            const px = Number(wide.dataset.pan) || 0;
+            T(S + " .fig-card img", { x: px }, { x: -px, duration: Math.max(0.5, d - 0.3), ease: "sine.inOut" }, t + 0.3);
+          } else {
+            T(S + " .fig-card img", pan[0], Object.assign({ duration: d, ease: "sine.inOut" }, pan[1]), t);
+          }
+        } else if (s.type === "paper" && s.mode === "hook" && s.clip) {
+          // the page, bright, for half a second; then it fades and the 3D opening under it shows, the question on top
+          T(S + " .page-bg img", { scale: 1.0 }, { scale: 1.04, duration: 0.6, ease: "power1.out" }, t);
+          T(S + " .page-bg", { opacity: 1 }, { opacity: 0, duration: 0.3, ease: "power1.in" }, t + 0.5);
+          T(S + " .hook-shade", { opacity: 0 }, { opacity: 1, duration: 0.3, ease: "power1.out" }, t + 0.5);
+          T(S + " .badge", { y: -50, opacity: 0 }, { y: 0, opacity: 1, duration: 0.35, ease: "power3.out" }, t + 0.1);
+          const done = pop(S + " .hook > span", t + 0.6);
+          T(S + " .bar", { scaleX: 0 }, { scaleX: 1, duration: 0.5, ease: "power3.out" }, done + 0.2);
+        } else if (s.type === "paper" && s.mode === "hook") {
+          // from the whole page inwards: starting zoomed in cut the journal name off at the left edge of the first frame
+          T(S + " .page-bg img", { scale: 1.0 }, { scale: 1.06, duration: d, ease: "power1.out" }, t);
           // bright page first; it dims as the picture and the question arrive
           T(S + " .page-bg img", { filter: "saturate(1) brightness(1)" }, { filter: "saturate(.5) brightness(.42)", duration: 0.5, ease: "power1.inOut" }, t + (s.photo ? 0.55 : 0.05));
           T(S + " .shade", { opacity: 0 }, { opacity: 1, duration: 0.5, ease: "power1.inOut" }, t + (s.photo ? 0.55 : 0.05));
@@ -789,8 +991,9 @@ TEMPLATE = r"""<!doctype html>
             fade(S + " .gloss span", t + 2.3 + bars.length * step, { y: 40, scale: 0.85 });
           } else {
             // no sentence to push into: the page scrolls on; a later shot starts further down the page
-            const from = s.mode === "scroll" ? -180 - 160 * (s.n % 3) : 0;
-            T(S + " .stage", { y: from }, { y: from - Math.min(520, 150 * d), duration: Math.max(1, d - 0.6), ease: "sine.inOut" }, t + 0.5);
+            // (not far: a page whose text ends early would scroll into blank paper, 2026-11-16)
+            const from = s.mode === "scroll" ? -40 - 60 * (s.n % 2) : 0;
+            T(S + " .stage", { y: from }, { y: from - Math.min(260, 70 * d), duration: Math.max(1, d - 0.6), ease: "sine.inOut" }, t + 0.5);
             fade(S + " .chip", t + 0.6, { scale: 0.6 });
           }
           T(S + " .window", { scale: 1 }, { scale: 1.025, duration: Math.max(0.5, d - 2.4), ease: "none" }, t + 2.4);
@@ -832,10 +1035,13 @@ TEMPLATE = r"""<!doctype html>
           pop(S + " .head > span", t + 0.05);
           fade(S + " .label", t + 0.3);
           T(S + " .num", { scale: 0.6, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.5, ease: "back.out(2)" }, t + 0.4);
-          const counter = { v: 0 }, el = document.querySelector(S + " .count"), dur = Math.max(0.6, Math.min(1.6, d - 1));
-          const fmt = (v) => v.toLocaleString("en-US", { minimumFractionDigits: s.decimals, maximumFractionDigits: s.decimals });
-          el.textContent = fmt(0);
-          T(counter, { v: 0 }, { v: s.count, duration: dur, ease: "power2.out", onUpdate: () => { el.textContent = fmt(counter.v); } }, t + 0.45);
+          // a year (2017) is shown as is: no "2,017", no counting up from 0 (2026-12-25)
+          const isYear = !s.decimals && Number.isInteger(s.count) && s.count >= 1800 && s.count <= 2100;
+          const v0 = isYear ? s.count : 0;
+          const counter = { v: v0 }, el = document.querySelector(S + " .count"), dur = Math.max(0.6, Math.min(1.6, d - 1));
+          const fmt = (v) => v.toLocaleString("en-US", { minimumFractionDigits: s.decimals, maximumFractionDigits: s.decimals, useGrouping: !isYear });
+          el.textContent = fmt(v0);
+          T(counter, { v: v0 }, { v: s.count, duration: dur, ease: "power2.out", onUpdate: () => { el.textContent = fmt(counter.v); } }, t + 0.45);
           T(S + " .arrow", { y: -60, opacity: 0 }, { y: 0, opacity: 1, duration: 0.4, ease: "bounce.out" }, t + 0.45 + dur);
           fade(S + " .note", t + 0.7);
           fade(S + " .src", t + 0.85);

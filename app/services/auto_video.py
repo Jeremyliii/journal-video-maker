@@ -51,8 +51,9 @@ HELP_TEXT = (
     "用法：\n"
     "· 发一个主题（至少 6 个字）开始做视频，可另起一行写“时长 90”、“事实：…”\n"
     "· 发一个视频链接（YouTube、B站等），自动转成文字并总结要点\n"
-    "· 发“期刊”做一条最新研究的视频（可加方向，如“期刊 睡眠”，或加一篇新闻稿/DOI 链接）\n"
+    "· 发“期刊”做一条研究的视频（新研究或经典研究）（可加方向，如“期刊 睡眠”，或加一篇新闻稿/DOI 链接）\n"
     "· 发“抖音登录”扫码登录抖音创作者中心（自动发抖音用）\n"
+    "· 发“视频号登录”扫码登录视频号助手（自动发视频号用）\n"
     "· 发“状态”看进度，发“取消”撤销还在排队的订单"
 )
 
@@ -274,22 +275,22 @@ def scene_seconds_for(provider) -> float:
 
 
 def _worker_notifier(order: Order) -> Callable[[str, float], None]:
-    """Phone messages while an order waits for the remote image worker."""
+    """Phone messages while an order waits for the laptop image worker."""
 
     def notify(kind: str, seconds: float) -> None:
         hours = seconds / 3600
         if kind == "waiting":
             _notify(
-                f"主题：{order.topic}\n出图机器的出图服务没在线，最多等 {hours:.1f} 小时。"
-                "出图机器开机并启动出图服务后会自动接着做；等不到就改用服务器的备用模型（画质差一些）。",
-                title="等出图机器出图",
+                f"主题：{order.topic}\n笔记本出图服务没在线，最多等 {hours:.1f} 小时。"
+                "笔记本开机并启动出图服务后会自动接着做；等不到就改用服务器的备用模型（画质差一些）。",
+                title="等笔记本出图",
                 tags=["hourglass"],
             )
         elif kind == "online":
-            _notify(f"主题：{order.topic}\n出图机器的出图服务上线了，继续出图。", title="继续出图", tags=["rocket"], priority=2)
+            _notify(f"主题：{order.topic}\n笔记本出图服务上线了，继续出图。", title="继续出图", tags=["rocket"], priority=2)
         elif kind == "fallback":
             _notify(
-                f"主题：{order.topic}\n等了 {hours:.1f} 小时出图机器还没上线，改用服务器备用模型出图，画质会差一些。",
+                f"主题：{order.topic}\n等了 {hours:.1f} 小时笔记本还没上线，改用服务器备用模型出图，画质会差一些。",
                 title="改用备用模型",
                 tags=["warning"],
             )
@@ -457,7 +458,7 @@ def run_order(order: Order, *, notify: bool = True, order_path: Path | None = No
         before = workflow.get_task(task_id)["usage"]["image_generations"]
         images_started = time.monotonic()
         if isinstance(provider, RemoteWorkerImageProvider):
-            # Wait for the remote worker only as long as the order can still finish with
+            # Wait for the laptop only as long as the order can still finish with
             # the slow fallback afterwards (pictures plus voice and render).
             pictures = sum(
                 1 for scene in workflow.get_storyboard(task_id).scenes
@@ -691,7 +692,7 @@ def _queue_journal(text: str, message_id: str, cfg: dict) -> None:
     _notify(
         f"{'方向：' + hint if hint else '方向：不限（健康、人际、生活）'}\n"
         f"排在第 {position} 个，大约 {estimate_minutes(order) + 2} 分钟后做好（不含排队）。\n"
-        "先挑一篇最新的、有点反常识的研究，开头介绍期刊和论文首页，做好后推送下载链接。",
+        "先挑一篇有点反常识的研究（新的或经典的），开头介绍期刊和论文首页，做好后推送下载链接。",
         title="收到，去找期刊文章",
         tags=["inbox_tray"],
     )
@@ -732,6 +733,13 @@ def handle_message(text: str, message_id: str) -> None:
         return
     from app.services import douyin, journal_video
 
+    if (text or "").strip() in {"视频号登录", "登录视频号", "视频号扫码"}:  # the QR code of 视频号助手 (2026-11-30)
+        import threading
+
+        from app.services import weixin
+
+        threading.Thread(target=weixin.login, args=(_notify,), daemon=True).start()
+        return True
     if douyin.handle_message(text, _notify):  # "抖音登录": the QR code comes back as a picture
         return
     from app.services import tiktok

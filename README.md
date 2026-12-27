@@ -1,29 +1,52 @@
 # 期刊论文讲解短视频流水线（MoneyPrinterTurbo 分支）
 
+> 姊妹项目：欧洲历史地图推演长视频 → [history-map-videos](https://github.com/Jeremyliii/history-map-videos)
+
 本仓库是开源项目 [MoneyPrinterTurbo](https://github.com/harry0703/MoneyPrinterTurbo)（MIT 许可，作者 harry0703）的一个分支。
 上游的全部功能和文档都保留在本页下半部分；这一节只说明分支新增的内容。
 
-**English summary.** A fork of MoneyPrinterTurbo that adds an unattended pipeline for short explainer videos about
-newly published journal papers: orders arrive through an ntfy topic, a paper is picked, the script is written,
-fact-checked and reviewed by several models, the voice-over is checked for misreadings, the video is rendered with
-HyperFrames or Remotion, an English version is made, and the result can be queued for Douyin / TikTok through a
-logged-in browser. Everything is configured in `config.toml` under `[auto_video]`. Auto-posting is off by default;
-read the notes on risk below before enabling it.
+**English summary.** A fork of MoneyPrinterTurbo that runs an unattended pipeline for short explainer videos about
+journal papers: it picks a paper, writes the script with LLMs (the opening line and title are written and read-tested
+on their own), voices it with Edge TTS and checks the voice for misread characters and wrong word splits, renders a
+"read the paper with me" video (the paper's first page, highlighted passages and figures, optional 3D shots) with
+HyperFrames, runs visual, fact and final reviews, makes an English version, and queues the videos for Douyin, WeChat
+Channels, TikTok and YouTube Shorts with daily timers. Everything is configured in `config.toml` under `[auto_video]`.
+Auto-posting is off by default; read the notes on risk below before enabling it.
 
-## 分支新增了什么
+## 流水线现在是怎样的
 
-- 接单：`auto_video.py listen` 监听一个 ntfy 主题，手机发一句话就下单，进度和成片链接推回同一个主题（`app/services/auto_video.py`、`ntfy.py`）。
-- 选题：从 ScienceDaily 和 OpenAlex 期刊列表里找新发表的研究，每天早上发候选列表，回复序号选题，不回复就做第一条（`journal_video.py`）。
-- 写稿：先整理论文事实，再写口播和分镜；标题和开场问句单独写、单独做“陌生读者能否读懂”的测试（`motion_video.py`、`motion_prompts.py`、`opening.py`）。
-- 事实核查：稿子里的数字必须能在给定事实或维基百科里找到，否则删掉或改写（`fact_check.py`）。
-- 多模型互审：GPT（Codex CLI）、Claude（Claude CLI）、本地模型或 DeepSeek 对稿子进行讨论，只改开头和个别句子，渲染前再做一次终审（`script_review.py`）。
-- 配音检查：多音字听写比对、词语断错检查，读错的字会记住并在下次替换（`pronounce.py`）。
-- 渲染：HyperFrames（HTML + GSAP）或 Remotion 动画，包含论文首页镜头、数字/图表镜头、压暗的背景配图和字幕（`hyperframes_video.py`、`remotion/`）。
-- 英文版：每期成片可再出一条英文配音和字幕的版本（`english_version.py`）。
-- 视频摘要：主题里发一个视频链接，会下载、转写并返回文字摘要（`video_digest.py`、`bilibili.py`）。
-- 下载链接：`deploy/share_server.py` 提供不可猜测路径的静态下载页，建议只绑定内网或 tailnet 地址。
-- 自动发布（默认关闭）：用 Playwright 驱动已登录的浏览器，把成片排队发到抖音和 TikTok，并在发布后查看审核状态（`scripts/douyin_browser.py`、`scripts/tiktok_browser.py`、`app/services/douyin.py`、`tiktok.py`）。
-- 部署：`deploy/` 里有 systemd 服务和定时器示例，说明见 `deploy/README.md`。
+一条视频从选题到发布，按顺序经过下面几步（括号里是主要代码文件，都在 `app/services/` 下）：
+
+1. **选论文**（`journal_video.py`、`academic.py`）
+   - 每天早上从 ScienceDaily、OpenAlex 期刊列表（情感关系、男女差异、原生家庭、社会、大刊“炸裂结论”、对立话题等几组期刊）和被引多的经典论文里找候选，LLM 按“大问题、反常识、一句话说得清”排出 10 条，通过 ntfy 发给手机。
+   - 回复序号就做那一条，不回复到点自动做第一条；“期刊 <链接>”可以指定一篇论文。
+   - “论文带读”风格要能拿到免费 PDF：拿不到会换一篇能做的，实在不行退回经典风格。
+2. **写稿**（`academic.py`、`opening.py`、`motion_video.py`、`script_review.py`、`fact_check.py`）
+   - 第一句是一个坚定的断言，第二句往深讲一步，第三句才交代谁、在哪个期刊发的，结尾问观众下期想看什么。
+   - 开头和标题单独“打磨”：一次写 8 句，交给另一个模型“盲读”打分（能不能一遍听懂、像不像人话、有没有吸引力），挑最好的；整篇稿子也逐句盲读，听不懂的句子会被改写。
+   - 写稿模型可选 Gemini（网页或 CLI）、Claude CLI 或 DeepSeek；GPT（Codex CLI）和 Claude 讨论稿子，只改开头和个别句子。
+   - 稿子里的数字必须能在论文事实或维基百科里找到；涉及香港、台湾、澳门、西藏的国家计数和图表会被改写或换掉。
+3. **配音**（`motion_video.py`、`pronounce.py`、`voice.py`）
+   - 用 Edge TTS（可男女声轮换）。读错过的多音字先换成只有一个读音的同音字（降 → 匠），字幕仍显示原字。
+   - whisper.cpp 回听：多音字被读成别的读音就换字重配。“得”的读音由 LLM 判断后替换。
+   - 断词检查：配音的词边界和 jieba 词典、PaddleSpeech 韵律预测（`scripts/rhy_predict.py`）对比，把“能猜 | 对它”这类断错的地方先插零宽断点，不行就换个说法重配。
+   - 停顿处理：压缩逗号、句号的停顿，开头那句断言整句一口气读，只在逗号处留约 0.3 秒（`journal_opening_comma_pause`），开头后留一小段停顿；日期读成“今年 11 月”。
+4. **画面**（`hyperframes_video.py`、`academic.py`、`paper_figures.py`、`authors.py`、`voxel_shots.py`）
+   - “论文带读”：第一帧是论文首页和作者照片，中间镜头显示与口播对应的论文原句，用黄色高亮；PDF 里的图也会切出来轮流展示。
+   - 作者照片在作者单位网站上找，再让模型确认是本人的单人照片（`scripts/author_photo.mjs`）。
+   - 可选三维动画镜头：方块小人或低多边形真人（three.js，`voxel/`）按口播演出来；渲染后抽帧检查（没瞳孔、穿模等），不合格的镜头换回普通画面。
+   - 用 HyperFrames（HTML + GSAP）渲染，失败时退回 Remotion；字幕按语义断句。
+5. **审查关卡**（`motion_video.py`、`douyin.py`、`english_version.py`）
+   - 渲染前终审：GPT（不可用时 Claude）对照配音的断词再读一遍终稿，安全的修改直接改，严重问题不让发布。
+   - 成片视觉检查：每个镜头抽一帧给 Claude 看；有问题的视频不进发布队列。
+   - 发布前检查：风格、配音、领土表述、重复选题等。没过的视频由 `repair.py` 自动修好再排队，修不好就换一篇做，保证到点有视频发。
+6. **英文版与自动发布**（`english_version.py`、`douyin.py`、`weixin.py`、`tiktok.py`、`youtube.py`、`watchdog.py`）
+   - 每期中文视频另做一条英文配音和字幕的版本。
+   - 中文版排进抖音和视频号队列，英文版排进 TikTok 和 YouTube Shorts 队列；定时器每天按时各发一条（时间见 `deploy/*.timer`）。
+   - 发布用 Playwright 驱动已登录的浏览器（`scripts/*_browser.py`）。发完会查审核状态，并在评论区发一条提问。
+   - `watchdog.py` 每小时检查一次：空着的发布时间补上视频，登录失效时通知一次。
+
+另外还有：AI 新闻短视频（`ai_news.py`，同一套流水线，第一帧是新闻网页截图）、视频摘要（发一个视频链接，返回文字摘要，`video_digest.py`）、不可猜测路径的下载页（`deploy/share_server.py`）。
 
 ## 环境要求
 
@@ -32,15 +55,17 @@ read the notes on risk below before enabling it.
 - Python 3.11 虚拟环境（`python3.11 -m venv .venv && .venv/bin/pip install -r requirements.txt`，或用 `uv sync`）
 - ffmpeg
 - Node.js 18+（HyperFrames 通过 `npx hyperframes` 运行；用 Remotion 时在 `remotion/` 里执行 `npm install`）
-- 至少一个能写稿的模型：Claude CLI（`~/.local/bin/claude`）、Codex CLI 的只读包装（`~/.local/bin/codex-ro`，需自备）或 DeepSeek API Key
+- 至少一个能写稿的模型：Claude CLI（`~/.local/bin/claude`）、Codex CLI 的只读包装（`~/.local/bin/codex-ro`，需自备）、Gemini 或 DeepSeek API Key
 
 可选：
 
-- Z-Image（通过 stable-diffusion.cpp 的 `sd-cli`）用于插图和背景图
-- whisper.cpp 用于配音听写检查和视频摘要转写；yt-dlp 用于视频摘要下载
-- tesseract 用于定位论文页面截图上的文字
-- 本地模型（llama.cpp 的 `llama-server`，见 `deploy/local-llm.service`）用于免费润色
-- 单独的 Playwright 虚拟环境 `~/tools/browser-venv`（`pip install playwright && playwright install chromium`），仅自动发布和登录检查需要
+- whisper.cpp：配音回听和视频摘要转写；yt-dlp：视频摘要下载
+- PyMuPDF（`pip install pymupdf`，论文带读风格需要）：切论文插图；tesseract：定位论文页面截图上的文字
+- PaddleSpeech 韵律模型：单独的虚拟环境 `~/tools/rhy-venv`（paddlepaddle 2.6 + paddlenlp 2.6），模型 `rhy_frontend.zip` 放在 `~/models/rhy/`，用法见 `scripts/rhy_predict.py`
+- 三维镜头：在 `voxel/` 里执行 `npm install three@0.170 playwright-core`，并 `npx playwright install chromium`。低多边形真人（`voxel_rig = true`）还需要 [Quaternius](https://quaternius.com) 的免费 CC0 素材（Universal Animation Library 1/2、Universal Base Characters、Ultimate Modular Men/Women），按 `voxel/rig/ext/hrig.js` 里的路径放到 `voxel/rig/assets/`、`voxel/rig/people/`、`voxel/rig/hpeople/`；素材体积大，没有放进仓库。`voxel/rig/ext/retargeting.js` 来自 [upf-gti/retargeting-threejs](https://github.com/upf-gti/retargeting-threejs)（Apache-2.0，许可证见同目录 `retargeting.LICENSE`）
+- Z-Image（通过 stable-diffusion.cpp 的 `sd-cli`）：插图和背景图
+- 本地模型（llama.cpp 的 `llama-server`，见 `deploy/local-llm.service`）：免费润色
+- 单独的 Playwright 虚拟环境 `~/tools/browser-venv`（`pip install playwright && playwright install chromium`）：自动发布和登录检查需要。YouTube 和 Gemini 网页通过一个开着 CDP（127.0.0.1:9222）的 Chrome 操作，需要你自己在里面登录
 
 ## 配置
 
@@ -48,24 +73,25 @@ read the notes on risk below before enabling it.
 
 | 键 | 作用 |
 | --- | --- |
-| `renderer` | 设为 `"remotion"` 启用动画讲解流程 |
-| `motion_engine` | `"remotion"`（默认）或 `"hyperframes"` |
+| `renderer` / `motion_engine` | `renderer = "remotion"` 启用讲解流程；`motion_engine = "hyperframes"` 用 HyperFrames 渲染 |
+| `journal_style` | `"academic"` = 论文带读风格 |
+| `writer` / `claude_first` / `claude_model` | 谁来写稿（Gemini、Claude 或 DeepSeek） |
+| `opening_workshop` / `gpt_script_review` / `gpt_final_review` / `final_look` | 开头打磨与盲读、稿子讨论、渲染前终审、成片视觉检查 |
+| `fact_check` / `wikipedia_user_agent` | 事实核查，以及访问维基百科时附带的联系方式 |
+| `journal_voice_*` / `journal_male_voice_*` / `journal_voice_ab` | 配音的声音、语速，男女声轮换 |
+| `journal_opening_rate` / `journal_opening_comma_pause` / `journal_hook_pause` / `journal_voice_pauses` | 开头语速、开头逗号停顿、开头后的停顿、各声音保留的句号/逗号停顿 |
+| `voxel_shots` / `voxel_rig` | 三维动画镜头、低多边形真人 |
+| `journal_per_day` / `journal_propose_count` / `journal_choose_by` / `journal_evergreen` | 每天几条、早上列表几条、选题截止时间、是否加入经典论文 |
+| `journal_closing_lines` / `journal_closing_lines_en` | 结尾那句话的几种说法 |
+| `journal_bgm` / `journal_bgm_volume` / `journal_bgm_credit` | 背景音乐与署名 |
+| `english_version` / `english_voice_name` / `english_female_voice_name` | 英文版及其配音 |
 | `ntfy_server` / `ntfy_topic` | 接单和推送用的 ntfy 服务器与主题。主题名相当于密码，请用不易猜到的名字 |
 | `share_base_url` / `share_dir` / `share_note` | 下载链接的对外地址、目录和附注 |
-| `claude_first` / `claude_model` | 是否优先用 Claude CLI 写稿，以及用哪个模型 |
-| `journal_duration` | 期刊视频目标时长（秒） |
-| `journal_per_day` / `journal_propose_count` / `journal_choose_by` | 每天做几条、早上列表给几个选题、选题截止时间 |
-| `opening_workshop` | 标题和开场问句单独写并测试 |
-| `gpt_script_review` / `gpt_final_review` | 稿子的多模型讨论、渲染前终审 |
-| `fact_check` / `wikipedia_user_agent` | 事实核查，以及访问维基百科时附带的联系方式 |
-| `smart_captions` / `tighten_pauses` / `scene_backgrounds` / `sfx` | 按语义断字幕、压缩配音停顿、文字镜头的背景图、音效 |
-| `journal_bgm` / `journal_bgm_volume` | 期刊视频的背景音乐 |
-| `english_version` / `english_voice_name` | 是否制作英文版及其配音 |
+| `douyin_auto_post` / `weixin_auto_post` / `tiktok_auto_post` / `youtube_auto_post` | 各平台自动发布（抖音和 TikTok 默认关闭；视频号、YouTube 跟随它们） |
+| `douyin_declare_ai` / `tiktok_ai_label` | AI 生成内容声明 |
 | `zimage_*`、`whisper_*`、`yt_dlp` | 各外部工具和模型文件的路径 |
-| `douyin_auto_post` / `douyin_visibility` / `douyin_declare_ai` | 抖音自动发布（默认关闭）、可见范围、是否勾选 AI 生成声明 |
-| `tiktok_auto_post` / `tiktok_visibility` / `tiktok_ai_label` | TikTok 自动发布（默认关闭）、可见范围、AI 生成标签 |
 
-完整列表和默认值见 `config.example.toml` 的 `[auto_video]` 一节。DeepSeek 等 API Key 仍填在 `[app]` 里。
+完整列表和默认值见 `config.example.toml` 的 `[auto_video]` 一节。DeepSeek、Gemini 等 API Key 仍填在 `[app]` 里。
 
 ## 运行
 
@@ -74,21 +100,26 @@ read the notes on risk below before enabling it.
 .venv/bin/python auto_video.py listen           # 监听主题并制作视频（常驻）
 .venv/bin/python -m app.services.journal_video --propose   # 发送今天的选题列表
 .venv/bin/python -m app.services.journal_video --daily     # 把今天的期刊视频排进队列
-.venv/bin/python -m app.services.douyin --post-next        # 发布队列里最早的一条（需先开启并登录）
-.venv/bin/python -X utf8 -m pytest -q test/services/test_journal_video.py   # 单元测试
+.venv/bin/python -m app.services.douyin --post-next        # 发布抖音队列里最早的一条（需先开启并登录）
+.venv/bin/python -m app.services.weixin --post-next        # 视频号，同上
+.venv/bin/python -m app.services.tiktok --post-next        # TikTok（英文版）
+.venv/bin/python -m app.services.youtube --post-next       # YouTube Shorts（英文版）
+.venv/bin/python -m app.services.watchdog                  # 检查发布队列和登录状态
+.venv/bin/python scripts/revoice.py <任务id>               # 改稿后重新配音、重新渲染
+.venv/bin/python -X utf8 -m pytest -q test/services/       # 单元测试
 ```
 
-在 ntfy 主题里发“期刊”（可加方向或论文链接）下单，发“状态”看进度，发“抖音登录”或“TikTok登录”取得登录二维码。
-长期运行请用 `deploy/` 里的 systemd 服务和定时器（监听、早间选题、每日排队、发布与发布后检查），安装前先按 `deploy/README.md` 修改用户名、路径和地址。
+在 ntfy 主题里发“期刊”（可加方向或论文链接）下单，发“状态”看进度，发“抖音登录”“TikTok登录”“视频号登录”取得登录二维码。
+长期运行请用 `deploy/` 里的 systemd 服务和定时器（监听、早间选题、每日排队、各平台发布、发布后检查、每小时巡检），安装前先按 `deploy/README.md` 修改用户名、路径和地址。
 
 ## Notes / 风险
 
-- 自动发布是用已登录的浏览器操作抖音创作者中心和 TikTok 网页，不是官方接口，可能违反这些平台的服务条款，账号有被限制或封禁的风险。默认关闭，是否开启由使用者自行判断并承担后果。
+- 自动发布是用已登录的浏览器操作抖音创作者中心、视频号助手、TikTok 和 YouTube Studio 网页，不是官方接口，可能违反这些平台的服务条款，账号有被限制或封禁的风险。默认关闭，是否开启由使用者自行判断并承担后果。
 - 遇到滑块、验证码等人工验证时，程序只会通知，不会也不应该绕过；登录只能由账号持有人扫码完成。
 - 成片的文案、配音和配图都由 AI 生成，发布时应按平台要求标注为 AI 生成内容（`tiktok_ai_label` 默认开启；`douyin_declare_ai` 默认关闭，建议按当地规定开启）。
 - 事实核查和多模型审稿能减少错误，但不能保证无误。发布前请人工核对论文原文。
 - 视频是对研究的通俗概括，不构成医疗、心理或其他专业建议。
-- 登录状态保存在 `~/.config/mpt-douyin/profile` 和 `~/.config/mpt-tiktok/profile`，`config.toml`、`storage/` 和浏览器资料目录都不要提交到仓库。
+- 登录状态保存在 `~/.config/mpt-douyin/profile`、`~/.config/mpt-weixin/profile` 和 `~/.config/mpt-tiktok/profile`（`scripts/weixin_pc_cookies.py` 可以从本机已登录的电脑版微信导入视频号助手的登录），`config.toml`、`storage/` 和浏览器资料目录都不要提交到仓库。
 - 背景音乐、字体和论文页面截图各有版权或许可要求，公开发布前请自行确认。
 
 ---

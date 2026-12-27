@@ -1,0 +1,9 @@
+[Unit]
+Description=Open 视频号助手 every 20 minutes so its login does not lapse
+
+[Timer]
+OnCalendar=*:0/20
+Persistent=false
+
+[Install]
+WantedBy=timers.target

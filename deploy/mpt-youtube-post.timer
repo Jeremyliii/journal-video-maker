@@ -1,0 +1,11 @@
+[Unit]
+Description=Post one English journal video as a YouTube Short twice a day (US morning and afternoon)
+
+[Timer]
+OnCalendar=*-*-* 14:30:00 Europe/Amsterdam
+OnCalendar=*-*-* 23:30:00 Europe/Amsterdam
+RandomizedDelaySec=10min
+Persistent=false
+
+[Install]
+WantedBy=timers.target

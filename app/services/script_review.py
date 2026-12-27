@@ -1,8 +1,8 @@
 """GPT on every script, through codex-ro (a read-only, rate-limited wrapper around the
 Codex CLI, expected at ~/.local/bin/codex-ro).
 
-It was added after DeepSeek's lines kept reading awkwardly. A one-way fluency pass then
-let a grammatical but vague opening through, so the
+It was added on 2026-10-26 after DeepSeek's lines kept reading awkwardly. A one-way fluency
+pass then let a grammatical but vague opening through (2026-10-27), so the
 review is a discussion now (discuss), about the opening question above all: GPT reads as an ordinary viewer and proposes a new opening (and at most three
 sentence fixes, word for word); a second reviewer judges it — Claude through the Claude
 CLI on this machine, else the free local model, which on its
@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import os
 import subprocess
 import tempfile
 import time
@@ -72,21 +73,105 @@ def ask(prompt: str, topic: str, *, folder: Path | None = None, timeout: int = 4
 
 def ask_claude(prompt: str, *, timeout: int = 300) -> dict | None:
     """Claude's JSON answer (see claude_text), or None."""
-    return _json(claude_text(prompt, timeout=timeout))
+    return _json(claude_text(prompt, timeout=timeout, writer=False))   # the reviewer stays Claude: the writer is Gemini
 
 
 def _claude_model() -> str:
     """[auto_video] claude_model: "sonnet" by default; "opus" writes better and is slower
-    and uses more of the Claude plan's allowance."""
+    and uses more of the Claude plan's allowance (2026-10-28)."""
     from app.config import config
 
     return str(config.auto_video.get("claude_model") or "sonnet")
 
 
-def claude_text(prompt: str, *, timeout: int = 300, model: str | None = None) -> str | None:
+AGYP = Path("~/.local/bin/agyp").expanduser()
+
+
+def _writer() -> str:
+    """[auto_video] writer: "gemini" = titles and narration are written by Gemini (2026-12-14: Claude's titles and
+    text were too poor; Gemini scored the last ten 5.0 and 3.1 out of 10). Anything else = Claude as before."""
+    from app.config import config
+
+    return str(config.auto_video.get("writer") or "claude")
+
+
+GEMINI_WEB = Path.home() / "tools/gemini-web/ask.py"
+BROWSER_PY = Path.home() / "tools/browser-venv/bin/python"
+
+
+def _gemini_web(prompt: str, *, timeout: int = 600) -> str | None:
+    """Gemini's answer through its chat page in the agent Chrome (~/tools/gemini-web/ask.py, one new chat per call).
+    None when the page is unreachable, signed out, or declines ("超出了我的设计用途")."""
+    if not (GEMINI_WEB.is_file() and BROWSER_PY.is_file()):
+        return None
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "PROMPT.md").write_text(
+            prompt + "\n\n只输出要求的答案本身：不要解释，不要前言后语。", encoding="utf-8")
+        try:
+            result = subprocess.run([str(BROWSER_PY), str(GEMINI_WEB), str(Path(tmp) / "PROMPT.md")], capture_output=True,
+                                    text=True, timeout=timeout + 60, env={**os.environ, "DISPLAY": ":99"})
+        except subprocess.TimeoutExpired:
+            return None
+    answer = result.stdout.strip()
+    if "Copy path" in answer:   # JSON shown as the page's tree view: keys and "Copy path" buttons, not JSON text
+        logger.warning("Gemini chat page showed JSON as a tree view; asking the Gemini API instead")
+        return None
+    refusal = ("超出了我的设计用途", "超出了我的能力范围", "我只是一个语言模型", "我是一个文本 AI", "文本 AI", "语言模型，", "我只会生成文本", "超出了我的", "无法提供这方面的帮助",
+               "没法帮上忙", "帮不上忙", "我只是一个语言模型")
+    if len(answer) < 80 and any(r in answer for r in refusal):   # the chat page's stock refusals (2026-12-24)
+        logger.warning(f"Gemini chat page refused ({answer[:40]}); asking the Gemini API instead")
+        return None
+    if result.returncode != 0 or not answer or "超出了我的设计用途" in answer or len(answer) < 2:
+        logger.warning(f"Gemini chat page gave nothing usable: {(result.stderr or answer).strip()[-200:]}")
+        return None
+    return answer
+
+
+def gemini_text(prompt: str, *, timeout: int = 600) -> str | None:
+    """Gemini's answer as text, through the Antigravity CLI logged in on this machine, run in an empty folder.
+    None when the CLI is missing, fails or says nothing."""
+    from app.config import config
+
+    web = _gemini_web(prompt, timeout=timeout)   # the chat page first: the CLI's quota runs out within hours (2026-12-15)
+    if web:
+        return web
+    try:   # the Gemini API (key in config.toml, free tier) before the CLI, whose quota is tiny
+        from app.services import llm
+        api = llm._generate_response(prompt + "\n\n只输出要求的答案本身：不要解释，不要前言后语。")
+        if api and not str(api).startswith("Error"):
+            return str(api).strip()
+        logger.warning(f"Gemini API gave nothing usable: {str(api)[:200]}")
+    except Exception as e:
+        logger.warning(f"Gemini API failed: {e}")
+    if not AGYP.is_file():
+        return None
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "PROMPT.md").write_text(prompt, encoding="utf-8")
+        try:
+            result = subprocess.run(
+                [str(AGYP), "--model", str(config.auto_video.get("gemini_model") or "gemini-4-neon-high"), "-p",
+                 "PROMPT.md 里是完整的任务。读它，然后只输出它要求的答案本身：不要解释，不要前言后语，不要改动或新建任何文件，不要运行命令。"],
+                capture_output=True, text=True, timeout=timeout, cwd=tmp,
+            )
+        except subprocess.TimeoutExpired:
+            logger.warning(f"Gemini gave no answer in {timeout}s")
+            return None
+    answer = result.stdout.strip()
+    if result.returncode != 0 or not answer or answer.startswith("jetski:"):
+        logger.warning(f"Gemini failed: {(result.stderr or result.stdout).strip()[-300:]}")
+        return None
+    return answer
+
+
+def claude_text(prompt: str, *, timeout: int = 300, model: str | None = None, writer: bool = True) -> str | None:
     """Claude's answer as text, through the Claude CLI logged in on this machine: no tools,
     no MCP servers, no saved session. None when the CLI is missing or fails. ``model`` overrides
     [auto_video] claude_model for this one call (the opening line is written by opus)."""
+    if writer and _writer() == "gemini":
+        answer = gemini_text(prompt, timeout=max(timeout, 600))
+        if answer:
+            return answer
+        logger.warning("Gemini wrote nothing; Claude stands in for this call")
     if not CLAUDE.is_file():
         return None
     with tempfile.TemporaryDirectory() as tmp:
@@ -101,6 +186,26 @@ def claude_text(prompt: str, *, timeout: int = 300, model: str | None = None) ->
             return None
     if result.returncode != 0:
         logger.warning(f"Claude failed: {(result.stderr or result.stdout).strip()[-300:]}")
+        return None
+    return result.stdout.strip()
+
+
+def claude_look(prompt: str, folder: Path, *, timeout: int = 420) -> str | None:
+    """Claude's answer about pictures: run in ``folder`` with only the Read tool, so it can open the image files
+    the prompt names (and nothing outside that folder). None when the CLI is missing or fails."""
+    if not CLAUDE.is_file():
+        return None
+    try:
+        result = subprocess.run(
+            [str(CLAUDE), "-p", "--model", _claude_model(), "--tools", "Read", "--no-session-persistence",
+             "--strict-mcp-config", "--output-format", "text"],
+            input=prompt, capture_output=True, text=True, timeout=timeout, cwd=str(folder),
+        )
+    except subprocess.TimeoutExpired:
+        logger.warning(f"Claude looked at nothing in {timeout}s")
+        return None
+    if result.returncode != 0:
+        logger.warning(f"Claude (pictures) failed: {(result.stderr or result.stdout).strip()[-300:]}")
         return None
     return result.stdout.strip()
 

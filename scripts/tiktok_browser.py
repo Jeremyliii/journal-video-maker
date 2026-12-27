@@ -14,6 +14,7 @@ Kept free of app imports: the app's venv does not have Playwright (app/services/
 
 import argparse
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -25,12 +26,45 @@ LOGIN = "https://www.tiktok.com/login/qrcode"
 HOME = "https://www.tiktok.com/"
 
 
+BUSY = 75  # exit code (EX_TEMPFAIL; 3 is taken): the profile is in use by another run, or the browser would not start; nothing is known about the login
+_held = None
+
+
+def _lock(profile: str) -> None:
+    """One browser on a profile at a time (audit 2026-12-05: the hourly watchdog and the keepalive both opened 视频号's
+    profile at :40; the second Chromium would not start and that read as "logged out"). Quick looks wait a minute or
+    four (inside their callers' time limits), posting and login up to 15 minutes; then exit BUSY."""
+    global _held
+    import fcntl
+
+    if _held is not None:
+        return
+    wait = {"check": 60, "keepalive": 60, "works": 240, "comment": 240}.get(sys.argv[1] if len(sys.argv) > 1 else "", 900)
+    handle = open(str(Path(profile)) + ".lock", "w")
+    end = time.time() + wait  # inside the caller's own time limit
+    while True:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _held = handle
+            return
+        except OSError:
+            if time.time() > end:
+                print(f"profile busy: {profile}", file=sys.stderr)
+                sys.exit(BUSY)
+            time.sleep(5)
+
+
 def _context(playwright, profile: str):
     Path(profile).mkdir(parents=True, exist_ok=True)
     Path(profile).chmod(0o700)  # the login is in here
-    return playwright.chromium.launch_persistent_context(
-        profile, headless=True, user_agent=UA, locale="en-US", viewport={"width": 1400, "height": 1000}, device_scale_factor=2,
-        args=["--disable-blink-features=AutomationControlled"])
+    _lock(profile)
+    try:
+        return playwright.chromium.launch_persistent_context(
+            profile, headless=True, user_agent=UA, locale="en-US", viewport={"width": 1400, "height": 1000}, device_scale_factor=2,
+            args=["--disable-blink-features=AutomationControlled"])
+    except Exception as exc:  # noqa: BLE001  (a browser that will not start says nothing about the login)
+        print(f"browser did not start: {exc}", file=sys.stderr)
+        sys.exit(BUSY)
 
 
 def _logged_in(context) -> bool:
@@ -240,6 +274,34 @@ def publish(profile: str, video: str, out_dir: str, text: str, tags: list[str], 
             context.close()
 
 
+def _rows_on_page(page) -> list[dict]:
+    """The posts as the Posts table shows them: the video link gives the id; caption, date ("Nov 20, 1:04 AM",
+    this machine's time) and privacy ("Everyone", "Only me", "Friends") are the row's text."""
+    from datetime import datetime
+
+    cells = page.evaluate("""() => [...document.querySelectorAll('a[href*="/video/"]')].map(a => {
+        let row = a; for (let k = 0; k < 12 && row; k++, row = row.parentElement) {
+            if (row.querySelector('[data-tt*="PrivacyCell"]')) break; }
+        if (!row) return null;
+        const privacy = row.querySelector('[data-tt*="PrivacyCell"]');
+        return {href: a.href, text: row.innerText, privacy: privacy ? privacy.innerText.trim() : ""};
+    }).filter(Boolean)""")
+    rows, now = [], datetime.now()
+    for cell in cells:
+        lines = [re.sub(r"[\s\u202f\xa0]+", " ", line).strip() for line in cell["text"].splitlines() if line.strip()]  # "1:04\u202fAM"
+        when = next((line for line in lines if re.fullmatch(r"[A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2} [AP]M", line)), "")
+        created = 0
+        if when:
+            stamp = datetime.strptime(f"{now.year} {when}", "%Y %b %d, %I:%M %p")
+            created = int((stamp if stamp <= now else stamp.replace(year=now.year - 1)).timestamp())
+        caption = next((line for line in lines if len(line) > 12 and not re.fullmatch(r"[\d:.,KM]+", line) and line != when), "")
+        private = cell["privacy"].lower().startswith("only")  # "Only me" / "Only you"
+        rows.append({"id": cell["href"].rstrip("/").rsplit("/", 1)[-1], "text": caption.rstrip("…").rstrip("."), "created": created,
+                     "reviewing": "Content under review" in cell["text"], "status_value": None, "private": private,
+                     "visibility": cell["privacy"], "from": "table"})
+    return rows
+
+
 def works(profile: str, out_file: str) -> int:
     """The newest posts as TikTok Studio lists them, written to <out file> as JSON (caption, time, in review,
     status, private or not). Exit 1 when logged out, 4 when the list did not load."""
@@ -265,6 +327,8 @@ def works(profile: str, out_file: str) -> int:
             time.sleep(12)
             if not _logged_in(context) or "login" in page.url:
                 return 1
+            if not found:  # since 2026-11-20 the list's API answers are not seen by Playwright: read the table itself
+                found.extend(_rows_on_page(page))
             if not found:
                 return 4
             rows = list({row["id"]: row for row in found}.values())

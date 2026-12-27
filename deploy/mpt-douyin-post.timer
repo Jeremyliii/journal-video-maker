@@ -1,10 +1,8 @@
 [Unit]
-Description=Post one journal video on Douyin three times a day on China time: morning, lunch, evening
+Description=Post one journal video on Douyin once a day at lunch on China time (add more OnCalendar lines for more posts a day)
 
 [Timer]
-OnCalendar=*-*-* 08:10:00 Asia/Shanghai
 OnCalendar=*-*-* 12:15:00 Asia/Shanghai
-OnCalendar=*-*-* 19:30:00 Asia/Shanghai
 RandomizedDelaySec=10min
 Persistent=false
 

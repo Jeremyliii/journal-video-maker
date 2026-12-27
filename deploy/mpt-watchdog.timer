@@ -1,0 +1,9 @@
+[Unit]
+Description=Hourly watch over the video posting (empty posting times are filled, lapsed logins reported)
+
+[Timer]
+OnCalendar=*:40
+Persistent=false
+
+[Install]
+WantedBy=timers.target

@@ -4,6 +4,7 @@ streamlit==1.59.1
 streamlit-tour==1.1.0
 edge_tts==7.3.1
 pypinyin==0.55.0
+jieba==0.42.1  # dictionary words for the voice prosody check (pronounce.prosody_problems)
 fonttools==4.68.0  # HyperFrames renderer: fonts subset into each video project
 brotli==1.2.1
 fastapi==0.136.3

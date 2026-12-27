@@ -1,0 +1,10 @@
+[Unit]
+Description=MoneyPrinterTurbo: keep the 视频号助手 login fresh (app/services/weixin.py)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=youruser
+WorkingDirectory=/home/youruser/apps/journal-video
+ExecStart=/home/youruser/apps/journal-video/.venv/bin/python -X utf8 -m app.services.weixin --keepalive
+TimeoutStartSec=5min

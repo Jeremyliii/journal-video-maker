@@ -7,7 +7,7 @@ import json
 from app.models.storyboard import StoryboardInput
 
 # The fixed last sentence. Topic videos: storyboard_workflow.FIXED_VOICEOVER_ENDING;
-# journal videos close on "知识", which suits papers better.
+# journal videos close on "知识", which suits papers better (2026-10-27).
 TOPIC_ENDING = "关注我，带你了解更多世界真相"
 JOURNAL_ENDING = "关注我，带你了解更多知识"
 
@@ -58,7 +58,7 @@ known_facts 里（同样的数字和单位，例如 92.8万 就写 count_to 92.8
 有数字的镜头在 source 里写出处（例如“荷兰统计局 2023 调查”），出处必须来自 known_facts，不知道就留空。
 """.strip()
 
-# The channel's stance: call out Europe's problems plainly within the facts.
+# The channel's stance (2026-10-25): call out Europe's problems plainly within the facts.
 STANCE_RULE = """
 立场：这个账号讲欧洲生活里的问题和不便。在 known_facts 的范围内，可以直接、明确地讲欧洲的缺点
 （例如贵、慢、不方便、服务时间短、效率低、治安差），语气可以带吐槽和轻微讽刺，让观众有共鸣。
@@ -76,7 +76,7 @@ BRIEF_FIGURES_RULE = """
 绝不编造；没有把握的数字不写，其余事实照常写定性说法。
 """.strip()
 
-# Journal videos' opening question: it has to sound like something a person would say, not a headline.
+# Journal videos' opening question (2026-10-26).
 JOURNAL_HOOK_RULE = """
 开场疑问句要像真人跟朋友聊天时会说的话，从观众自己的生活切入（多用“你”），一听就懂、想听答案，
 句子完整通顺，不省字。问的事要说具体，不用“有些画面”“某些事情”“这种现象”这类说不清是什么的说法；
@@ -88,7 +88,7 @@ JOURNAL_HOOK_RULE = """
 “你每天那杯咖啡越喝越胖，真怪糖吗？”（省了字，读着别扭）；
 “你有没有发现，越紧张的时候，有些画面越忘不掉？”（“有些画面”太空，听不出说的是什么事）；
 “靠墙静蹲把血压练下来后，少练能保住吗？”（两段式，而且问的是后续细节，不是主题）。
-开场疑问句里最好不放数字，不用“涨近”“推手”“研究发现”这类书面词；以“？”结尾，不超过 24 个字，3 秒左右能说完。
+开场疑问句里最好不放数字，不用“涨近”“推手”“研究发现”这类书面词；以“？”结尾，不超过 16 个字，两三秒说完；要挑研究里最反常识、最想让人知道答案的那一点来问，不要把研究问题平铺直叙念一遍。
 开场疑问句和整篇口播都是要念出来的，必须顺口（例如“你常喝含咖啡因的咖啡，得痴呆的风险会更低吗”念出来断句全错）：
 不要把两个单字动词或单字词挤在一起（“喝含咖啡因的咖啡”“吃含糖的”这类，改成“常喝咖啡”“带咖啡因的咖啡”“加了糖的”）；
 不要一长串“的”套“的”；一口气念不完的句子拆成两句；同一个词不要在一句里绕着重复（“喝含咖啡因咖啡的人”）。写完在心里念一遍，拗口就改写。
@@ -105,6 +105,10 @@ HOOK_RULE = """
 """.strip()
 
 
+# Douyin cut a video to friends-only for 涉及领土主权相关表述不当: "22个国家" said of a list with Hong Kong in it (2026-12-13)
+TERRITORY_RULE = ("样本来自多个国家或地区时，一律说“N个国家和地区”，绝不说“N个国家”；香港、澳门、台湾、西藏不是国家，"
+                  "不和国家并列，提到时写“中国香港”“中国澳门”“中国台湾”“中国西藏”。")
+
 # Journal videos (journal_video.py): one new study, introduced with its source. Replaces
 # STANCE_RULE there — these videos are about health and daily life, not about Europe.
 JOURNAL_RULE = """
@@ -115,7 +119,10 @@ JOURNAL_RULE = """
 研究了哪些人、多少人（known_facts 里有才说）。不要念 DOI、网址或作者全名。
 接着讲清楚：研究发现了什么，和大家通常以为的哪里不一样，对普通人的日常意味着什么。
 用一句话说明研究的局限（例如只是发现了关联、不等于因果，或只研究了某类人群），说一次就够，不要反复免责。
-结尾的顺序是：局限一句 → 给观众的提醒一句 → 固定结束语；同一个意思（例如“还不知道是什么”）全片只说一次。
+结尾的顺序是：局限一句 → 固定结束语；不要问观众问题（“你会……吗？”“评论区说说”这类都不要）。同一个意思（例如“还不知道是什么”）全片只说一次。
+默认不给观众提建议（“下次不妨多说两句”“建议大家……”这类都不要）；只有研究直接涉及健康或安全、不提醒观众可能吃亏时，才加一句提醒。
+少说废话：每一句都要带新信息。不要“结果挺有意思”“这是……的研究”“也就是说”这类过渡和铺垫，不要换个说法把结论再说一遍；
+研究细节只留理解结论必须的（人数、怎么测），次要发现和“没发现有关”的结果不讲。
 研究对象是大家平时吃的、用的东西时，要说清平时怎么吃（用）、在什么情况下才出问题（known_facts 里有才说），
 不要让观众以为它本身就有害。
 不给具体的用药、剂量或治疗建议；涉及健康决定时最多说一句“具体情况请咨询医生”。
@@ -124,7 +131,7 @@ JOURNAL_RULE = """
 （例如不要“热量涨近40%”“最大推手”“贡献18.5卡路里”这种）；全片只挑 2 到 3 个最有冲击力的数字，
 其他地方用不带数字的说法，不要一句话里堆好几个数字。不要扯到欧洲或中国的对比，除非 known_facts 里有。
 语气通俗、有好奇心，可以有反差感，但不夸大、不制造恐慌。
-""".strip()
+""".strip() + "\n" + TERRITORY_RULE
 
 PAPER_SCENE_GUIDE = """
 这条视频的特殊要求（优先于下面的“画面安排”）：
@@ -146,6 +153,44 @@ PAPER_SCENE_GUIDE = """
   "supermarket coffee aisle"、"empty running track"），绝对不要写人物（不要 woman、man、people、person 这类词），
   也不要写抽象概念；sd_prompt 也照常写，找不到合适照片时用它画插画。
 - scenes 的每一项多一个字段 photo_query（不是 illustration 就写空字符串）。
+""".strip()
+
+
+# AI news videos (ai_news.py; 2026-11-24): the journal pipeline,
+# with a news page where the paper stands. The same plain-speech, no-filler, no-advice, no-question rules.
+AINEWS_RULE = """
+这条视频讲一条 AI 产业的最新大事，只能用 known_facts 里的内容，不得补充原文里没有的数字、日期、金额、排名或评价。
+第二句就交代来源：什么时候、谁宣布或哪家媒体报道的（用中文说法，例如“OpenAI 官方博客”“IT之家报道”）。不要念网址。
+接着用大白话讲清楚：谁做了什么、钱和规模有多大、和对手比怎么样、对整个行业意味着什么（known_facts 里有才说）。
+公司名、产品名照原文写（OpenAI、英伟达、DeepSeek 这类）；专业名词能不用就不用，躲不开的第一次出现时用一句话解释。
+原文明确说了的不确定之处（还没官宣、只是传闻、媒体援引知情人士）要用一句话交代清楚，说一次就够。
+不吹捧、不唱衰，不用“炸裂”“颠覆”“王炸”这类夸张词；不给投资建议，不说股票该买该卖；不碰政治、选举、军事、国际关系。
+少说废话：每一句都要带新信息，不要过渡铺垫，不要换个说法把结论再说一遍；不给观众提建议，不问观众问题。
+结尾顺序：不确定的地方一句（没有就省）→ 固定结束语。
+""".strip()
+
+
+def build_ainews_voiceover_prompt(data: StoryboardInput, news: dict) -> str:
+    """Voiceover for an AI news video: hook question, the source, what happened, what it means."""
+    about = {"来源": news.get("source"), "发布日期": news.get("date"), "原标题": news.get("title_en"),
+             "中文标题": news.get("title_zh"), "原文说明的限制": news.get("unknowns")}
+    return f"""
+你是抖音中文口播策划，账号会用大白话讲 AI 产业里刚发生的大事。
+{AINEWS_RULE}
+第一句必须是让人想听答案的疑问句，以“？”结尾，不超过 16 个字；opening_hook 就是这句，
+full_voiceover 必须从 opening_hook 原样开始。最后一句固定为“{JOURNAL_ENDING}。”
+known_facts 前面的编号（F1、F2…）只用来标注出处，口播里不要念出来。语言通俗，短句为主。
+
+新闻信息：
+{json.dumps(about, ensure_ascii=False, indent=2)}
+
+known_facts：
+{json.dumps(data.known_facts, ensure_ascii=False, indent=2)}
+
+核心事实：{data.core_conclusion}
+目标时长约 {data.target_duration} 秒。仅返回 JSON，不要 Markdown：
+{{"opening_hook": "开场疑问句", "full_voiceover": "完整口播稿", "title": "视频标题",
+ "cover_text": "不超过20字", "description": "发布简介（末尾注明来源和日期）", "hashtags": ["标签1", "标签2"]}}
 """.strip()
 
 
@@ -176,7 +221,7 @@ known_facts：
 
 
 def build_polish_prompt(voiceover: dict) -> str:
-    """Make every sentence fluent spoken Chinese without touching facts or figures."""
+    """Make every sentence fluent spoken Chinese without touching facts or figures (2026-10-26)."""
     payload = {k: voiceover.get(k) for k in ("opening_hook", "full_voiceover", "title", "cover_text", "description", "hashtags")}
     return f"""
 你是中文短视频口播稿的润色编辑。下面这份口播稿意思没问题，但有些句子不通顺：省了字、像新闻标题、像机器翻译，
@@ -200,7 +245,7 @@ def build_polish_prompt(voiceover: dict) -> str:
 
 
 # Earlier reviews rewrote the whole script and cut or added lab details, while the part that
-# matters most is whether the opening can be understood.
+# matters most is whether the opening can be understood (2026-10-27).
 # So the reviewers do not rewrite the script: they settle the opening question, may fix a
 # few awkward sentences word for word, and the rest of the script stays exactly as written.
 JOURNAL_REVIEW_GOAL = """
@@ -311,7 +356,7 @@ def build_length_fix_prompt(
     longer = measured < target
     chars = max(60, round(len(voiceover["full_voiceover"]) * target / max(measured, 1.0)))
     how = (
-        "可以把已有事实讲透：说明它意味着什么、和什么相比、给观众什么提醒，但不要堆砌重复的话。"
+        "可以把已有事实讲透：说明它意味着什么、和什么相比，但不要堆砌重复的话，也不要加给观众的建议。"
         if longer
         else "删掉重复和铺垫，保留全部关键事实。"
     )

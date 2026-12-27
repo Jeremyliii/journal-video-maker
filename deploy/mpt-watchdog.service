@@ -1,0 +1,10 @@
+[Unit]
+Description=MoneyPrinterTurbo: every posting time has a video, every login holds (app/services/watchdog.py)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=youruser
+WorkingDirectory=/home/youruser/apps/journal-video
+ExecStart=/home/youruser/apps/journal-video/.venv/bin/python -X utf8 -m app.services.watchdog
+TimeoutStartSec=90min

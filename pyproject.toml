@@ -18,6 +18,7 @@ dependencies = [
     "streamlit-tour==1.1.0",
     "edge-tts==7.3.1",  # 7.2.7 is refused by Microsoft (403), 2026-10-24
     "pypinyin==0.55.0",  # polyphone readings for the voice-over (pronounce.py)
+    "jieba==0.42.1",  # dictionary words for the voice prosody check (pronounce.py)
     "fastapi==0.136.3",
     "uvicorn==0.32.1",
     "openai==2.24.0",

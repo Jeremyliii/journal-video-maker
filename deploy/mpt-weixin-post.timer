@@ -1,0 +1,11 @@
+[Unit]
+Description=Post one Chinese journal video on WeChat Channels twice a day (Beijing 12:30, 21:30)
+
+[Timer]
+OnCalendar=*-*-* 12:30:00 Asia/Shanghai
+OnCalendar=*-*-* 21:30:00 Asia/Shanghai
+RandomizedDelaySec=8min
+Persistent=false
+
+[Install]
+WantedBy=timers.target

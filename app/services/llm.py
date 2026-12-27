@@ -240,7 +240,7 @@ def _generate_response(prompt: str) -> str:
                 temperature=0.5,
                 top_p=1,
                 top_k=1,
-                max_output_tokens=2048,
+                max_output_tokens=int(config.app.get("deepseek_max_tokens", 16384)),
                 safety_settings=[
                     types.SafetySetting(
                         category="HARM_CATEGORY_HARASSMENT",

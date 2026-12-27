@@ -1,9 +1,7 @@
 [Unit]
-Description=Post one English journal video on TikTok three times a day on European time: noon, late afternoon, and 01:00 for the US evening
+Description=Post one English journal video on TikTok once a day at 01:00 European time (the US evening); the topic that did best on Douyin goes first
 
 [Timer]
-OnCalendar=*-*-* 12:00:00 Europe/Amsterdam
-OnCalendar=*-*-* 17:00:00 Europe/Amsterdam
 OnCalendar=*-*-* 01:00:00 Europe/Amsterdam
 RandomizedDelaySec=10min
 Persistent=false
